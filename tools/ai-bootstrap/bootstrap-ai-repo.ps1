@@ -824,6 +824,9 @@ Copy-WorkflowFile "tools/workflow/workflow.sh"
 Copy-WorkflowFile "tools/workflow/workflow.ps1"
 Copy-WorkflowFile "tools/workflow/migrate-assertions.sh"
 Copy-WorkflowFile "tools/workflow/migrate-assertions.ps1"
+# Agents read the record formats and checklists from these two.
+Copy-WorkflowFile "tools/workflow/README.md"
+Copy-WorkflowFile "tools/workflow/checklists.md"
 
 $libSrcDir = Join-Path $frameworkRoot "tools/workflow/lib"
 $libSrcItem = Get-Item -Path $libSrcDir -ErrorAction SilentlyContinue

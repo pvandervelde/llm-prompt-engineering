@@ -285,6 +285,45 @@ step_claims() {
   step_record external-claims "$bad"
 }
 
+# step_controls <current task or empty> <release 0|1>
+# Checks the CTRL-* rows of docs/spec/security-controls.md; the statuses are
+# defined in tools/workflow/checklists.md.
+step_controls() {
+  local current="$1" release="$2" file="$ROOT_DIR/docs/spec/security-controls.md"
+  local log="$STEP_LOG_DIR/security-controls.log" rows="" ids=" " records="" bad=0 id status evidence why owner
+  [ ! -f "$file" ] || rows=$(awk -F'|' '
+    { sub(/\r$/, "") }
+    /^\| *CTRL-/ { for (i = 2; i <= 5; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i); printf "%s\x01%s\x01%s\n", $2, $4, $5 }
+  ' "$file")
+  if [ -z "$rows" ]; then
+    [ "$release" -eq 0 ] || step_fail security-controls "no CTRL- rows in docs/spec/security-controls.md; see tools/workflow/checklists.md"
+    return 0
+  fi
+  [ ! -f "$ROOT_DIR/.llm/tasks.md" ] || records=$(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  load_issues "$current"
+
+  : > "$log"
+  while IFS=$'\x01' read -r id status evidence; do
+    why=""
+    if [[ "$ids" == *" $id "* ]]; then why="duplicate id"
+    else
+      case "$status" in
+        implemented|"not applicable"|accepted) [ -n "$evidence" ] || why="'${status}' needs evidence or a reason" ;;
+        "planned ("*")")
+          owner="${status#planned (}"; owner="${owner%)}"
+          if [ "$release" -eq 1 ]; then why="still planned at release"
+          elif [[ "$ISSUES_FINISHED" == *" $owner "* ]]; then why="still planned, but the work for issue ${owner} is finished"
+          elif [ -n "$records" ] && [[ "$ISSUES_KNOWN" != *" $owner "* ]]; then why="planned, but no task in .llm/tasks.md has issue ${owner}"
+          fi ;;
+        *) why="status '${status}' is not implemented, planned (<issue id>), not applicable or accepted" ;;
+      esac
+    fi
+    ids+="$id "
+    [ -z "$why" ] || { bad=1; printf '%s: %s\n' "$id" "$why" >> "$log"; }
+  done <<< "$rows"
+  step_record security-controls "$bad"
+}
+
 assumed_json() {
   local out="" n
   for n in ${CLAIMS_ASSUMED[@]+"${CLAIMS_ASSUMED[@]}"}; do out+="${out:+,}\"$(json_escape "$n")\""; done
@@ -438,6 +477,7 @@ cmd_run() {
   run_checks "$file" "$(resolve_toolchain "$root" "$file")" "$names"
   step_stubs "$file" "$task" "$release"
   step_claims "$task"
+  step_controls "$task" "$release"
   if [ -n "$smoke" ]; then
     step_command smoke "$smoke" "$limit"
   else

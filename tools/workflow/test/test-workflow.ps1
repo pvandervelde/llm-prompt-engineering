@@ -697,8 +697,9 @@ Assert-Contains "112 a stub that names a task id instead of an issue fails RUN" 
 $r = Invoke-Wf $scr22 @("run")
 Assert-Eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" (Get-Fields $r @("result"))
 $r = Invoke-Wf $scr22 @("run", "--release")
-Assert-Contains "114 release fails on the stub and on open tasks" $r.Output '"failed":["stubs","task-s2","task-s3"]'
+Assert-Contains "114 release fails on the stub and on open tasks" $r.Output '"failed":["stubs","security-controls","task-s2","task-s3"]'
 Remove-Item "$scr22/src/a.cs"
+'| CTRL-01 | Deny by default | implemented | src/auth.cs |' | Set-Content "$scr22/docs/spec/security-controls.md"
 Edit-File "$scr22/.llm/tasks.md" '^status: ready' 'status: done'
 $r = Invoke-Wf $scr22 @("run", "--release")
 Assert-Eq "115 release passes with every task done and no stubs" "0 PASS" (Get-Fields $r @("result"))
@@ -794,6 +795,35 @@ New-OldReview $scr28 "f2"
 Save-Docs $scr28
 $r = Invoke-Wf $scr28 @("next")
 Assert-Contains "133 any other spec change still does" $r.Output '"phase":"SPEC_REVIEW_GATE"'
+
+Write-Host ""
+Write-Host "Tier 11 - security controls"
+
+function Set-Control([string]$Dir, [string]$Status, [string]$Evidence) {
+    '| ID | Control | Status | Evidence |', '|---|---|---|---|', "| CTRL-01 | Deny by default | $Status | $Evidence |" | Set-Content "$Dir/docs/spec/security-controls.md"
+}
+$scr29 = Join-Path $env:TEMP "wf-ps-t29-$(Get-Random)"
+New-Scratch $scr29
+Step-ToRun $scr29 "s1"
+Set-TaskFile $scr29 "ready" "git --version" "git --version"
+Set-Control $scr29 "planned (#11)" ""
+$r = Invoke-Wf $scr29 @("run")
+Assert-Contains "134 a control planned for the task being finished fails RUN" $r.Output '"failed":["security-controls"]'
+Set-Control $scr29 "planned (s2)" ""
+$r = Invoke-Wf $scr29 @("run")
+Assert-Contains "135 a control that names a task id instead of an issue fails RUN" $r.Output '"failed":["security-controls"]'
+Set-Control $scr29 "implemented" ""
+$r = Invoke-Wf $scr29 @("run")
+Assert-Contains "136 implemented without evidence fails RUN" $r.Output '"failed":["security-controls"]'
+Set-Control $scr29 "missing" "nothing"
+$r = Invoke-Wf $scr29 @("run")
+Assert-Contains "137 a missing control fails RUN" $r.Output '"failed":["security-controls"]'
+Assert-Contains "138 the log names the control" (Get-Content "$scr29/.llm/run/security-controls.log" -Raw) "CTRL-01: status 'missing'"
+Set-Control $scr29 "planned (#12)" ""
+$r = Invoke-Wf $scr29 @("run", "--release")
+Assert-Contains "139 a planned control fails a release" $r.Output '"failed":["security-controls",'
+$r = Invoke-Wf $scr29 @("run")
+Assert-Eq "140 a control planned for an open task passes RUN" "0 ADVANCE" (Get-Fields $r @("result"))
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

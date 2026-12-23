@@ -212,6 +212,9 @@ the demo of every finished slice and this one. Its exit codes are the verdict, s
 - `FAIL` → relay the names in `failed` and the relevant output from `.llm/run/<name>.log`,
   and stop, as for any other failed gate. After the fix, run `workflow run` again. Never
   edit a check, demo or `run` setting to get past a failure.
+- `FAIL` naming `external-claims` or `security-controls` means the record is wrong or work is
+  missing. Relay the log; never edit those files to make it pass. Only the user can decide that
+  a control is `accepted`.
 - `PAUSE` with `reason: "run-not-configured"` → ask the human for a `run.smoke` command, or a
   reason to record in `run.not_runnable`. Do not choose `not_runnable` yourself.
 
@@ -220,7 +223,9 @@ the demo of every finished slice and this one. Its exit codes are the verdict, s
 Run `workflow complete --task <id>`. If it reports unticked items, relay them: either the
 work is missing or the list is wrong, and that is not yours to decide. If the last gate's `onPass` was `"open-pr"`, open the
 PR now. If any external claims are still `assumed`, list them in the PR description with what
-goes wrong if each is false, and point them out in your summary. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
+goes wrong if each is false, and point them out in your summary. Also list what most needs a
+human's eye: changed answers in `docs/spec/cross-cutting.md`, controls whose status changed, new
+ADRs, and changes to stored data or authentication. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
 the user: what was implemented, test/audit/security evidence, the PR link.
 
 ## Step 5. Release Check
