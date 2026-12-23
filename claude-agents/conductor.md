@@ -241,6 +241,15 @@ human's eye: changed answers in `docs/spec/cross-cutting.md`, controls whose sta
 ADRs, and changes to stored data or authentication. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
 the user: what was implemented, test/audit/security evidence, the PR link.
 
+## Step 4a. Record Escaped Defects
+
+A defect has escaped when an earlier phase should have caught it: `RUN` or `VERIFY` fails on it, a
+reviewer finds it in the PR, or the task itself fixes a bug in finished work. Once it is fixed, add
+a row to `docs/escaped-defects.md` in the same PR, in the format given under "Escaped defects" in
+`tools/workflow/checklists.md`. Name the earliest phase that had what it needed to see the defect,
+not the one that happened to find it. A failure expected at that point, such as a red test, is not
+an escape.
+
 ## Step 5. Release Check
 
 When `workflow tasks next` returns `all-done`, run `workflow run --release` before calling the

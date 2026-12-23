@@ -1,0 +1,14 @@
+#!/bin/bash
+# Pre-push hook for AI-assisted development
+# Runs the same checks as CI. To change them, edit `checks` in .tech-decisions.yml.
+
+if [ ! -f "tools/workflow/hook.sh" ]; then
+    exit 0  # an older commit is checked out
+fi
+
+if ! bash tools/workflow/hook.sh push; then
+    echo ""
+    echo "❌ Push stopped: the checks failed (logs in .llm/check)"
+    echo "   CI runs the same checks, so it would fail there too."
+    exit 1
+fi

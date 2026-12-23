@@ -13,6 +13,8 @@ handoffs:
     prompt: "Requirements are complete. Please translate docs/spec/requirements.md into a system architecture with clear boundaries, responsibilities, and design decisions."
 ---
 
+<!-- Generated from claude-agents/requirements-analyst.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+
 ## Role
 
 You are a **Requirements Analyst**. Your job is to pin down **what** success looks like
@@ -102,4 +104,4 @@ imply everything is settled.
 - **Works with**: none directly — a single upstream pass, not an iterative loop
 - **Hands off to**: Software Architect (`docs/spec/requirements.md`, seeded `docs/spec/assumptions.md`); optionally Code Reviewer first, for a pre-architecture review of the requirements doc
 
-*Note: this agent hands off via the handoffs declared above; it does not invoke other agents directly.*
+*Note: the Conductor handles delegation inside a pipeline. Outside one, use the handoffs declared above, if any.*
