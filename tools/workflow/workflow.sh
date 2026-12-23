@@ -202,8 +202,8 @@ cmd_init() {
 
 # Checks the SPEC_REVIEW_GATE skip condition: a report exists whose verdict
 # equals the required value and whose mtime is not older than the latest
-# commit touching the watched path. Claim checks are recorded in assumptions.md
-# during a task, so that file alone does not make the review stale.
+# commit touching the watched path. Agents update assumptions.md and
+# security-controls.md during a task, so those alone do not make the review stale.
 spec_review_fresh() {
   local root="$1" required_verdict="$2" watch_path="$3"
   local report report_mtime spec_commit_epoch verdict
@@ -212,7 +212,7 @@ spec_review_fresh() {
   verdict=$({ grep -A1 -m1 '^## Verdict' "$report" 2>/dev/null || true; } | tail -n1 | tr -d '[:space:]')
   [ "$verdict" = "$required_verdict" ] || return 1
   report_mtime=$(stat -c %Y "$report" 2>/dev/null || stat -f %m "$report" 2>/dev/null || echo 0)
-  spec_commit_epoch=$(cd "$root" && git log -1 --format=%ct -- "$watch_path" ':(top,exclude)docs/spec/assumptions.md' 2>/dev/null)
+  spec_commit_epoch=$(cd "$root" && git log -1 --format=%ct -- "$watch_path" ':(top,exclude)docs/spec/assumptions.md' ':(top,exclude)docs/spec/security-controls.md' 2>/dev/null)
   spec_commit_epoch="${spec_commit_epoch:-0}"
   [ "$report_mtime" -ge "$spec_commit_epoch" ]
 }

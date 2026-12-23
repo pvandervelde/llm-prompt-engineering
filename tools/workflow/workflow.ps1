@@ -139,8 +139,8 @@ function Resolve-Branch {
 
 # ---- SPEC_REVIEW_GATE skip check ------------------------------------------
 
-# Claim checks are recorded in assumptions.md during a task, so that file alone
-# does not make the review stale.
+# Agents update assumptions.md and security-controls.md during a task, so those
+# alone do not make the review stale.
 function Test-SpecReviewFresh {
     param([string]$Root, [string]$RequiredVerdict, [string]$WatchPath)
     $reportDir = Join-Path $Root ".llm/spec-review"
@@ -157,7 +157,7 @@ function Test-SpecReviewFresh {
     $reportMtime = [int64](Get-Date $report.LastWriteTimeUtc -UFormat %s)
     Push-Location $Root
     try {
-        $specCommitRaw = git log -1 --format=%ct -- $WatchPath ':(top,exclude)docs/spec/assumptions.md' 2>$null
+        $specCommitRaw = git log -1 --format=%ct -- $WatchPath ':(top,exclude)docs/spec/assumptions.md' ':(top,exclude)docs/spec/security-controls.md' 2>$null
     } finally {
         Pop-Location
     }

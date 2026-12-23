@@ -50,6 +50,8 @@ And that nothing uncertain is left unowned:
 
 - Every claim in `docs/spec/assumptions.md` that is still `assumed` is in the `externalRefs` of ≥1 task, and every `externalRefs` entry exists there
 - Every open decision there is named in the Context of a task
+- Every design question in `tools/workflow/checklists.md` has an answer in `docs/spec/cross-cutting.md`
+- Every required control there has a row in `docs/spec/security-controls.md`; none is `planned (unassigned)`, and none is planned for a later task than the slice that first exposes what it protects
 
 ### 4. Vocabulary Discipline
 
@@ -130,6 +132,7 @@ CLEAR / BLOCKED
 - No task makes the application runnable, and `run` is not already set in `.tech-decisions.yml`
 - A stub has no owning issue
 - An `assumed` external claim or an open decision has no owning task
+- A design question has no answer, or a required control has no row or no owning task
 
 Otherwise **CLEAR**, even if Major/Minor/Suggestion findings exist — those are handed back for awareness, not as a gate.
 
