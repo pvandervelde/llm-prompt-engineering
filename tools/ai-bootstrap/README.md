@@ -55,7 +55,9 @@ Run it from anywhere inside the repo you want to set up, new or existing:
 - **`AGENTS.md`**, `docs/adr/ADR_TEMPLATE.md` and an empty `.llm/tasks.md`
 - **The workflow engine** in `tools/workflow/`, and `workflow/pipelines.yml`
 - **Git hooks** in `.githooks/`, unless the repo already has hooks (`core.hooksPath` or its own
-  files in `.git/hooks`), which are left in charge
+  files in `.git/hooks`), which are left in charge. See [Hooks](../workflow/README.md#hooks)
+- **Claude Code hooks** in `.claude/settings.json`. If that file exists it is left alone, and you
+  are told what to copy into it
 
 It ends with [`workflow doctor`](../workflow/README.md#doctor---remote), which lists what is left
 for you to do. In most repos that is:
@@ -78,8 +80,8 @@ Pull this framework, then run from the repo:
 | Files | What update does |
 |---|---|
 | Engine (`tools/workflow/`) | Replaces them. If one was edited in the repo, it stops without writing anything and names the file. `--discard-local` (`-DiscardLocal`) replaces it anyway |
-| `workflow/pipelines.yml`, `.githooks/` | Replaces them while you haven't changed them. Otherwise it keeps yours and says when the framework's version changed |
-| `.tech-decisions.yml`, `AGENTS.md`, `.llm/` | Never touches them. It names any block the engine reads that `.tech-decisions.yml` lacks |
+| `workflow/pipelines.yml`, `.githooks/` | Replaces them while you haven't changed them. Otherwise it keeps yours and says when the framework's version changed. A hook that is new in the framework is added if you use `.githooks/`; one you removed stays removed |
+| `.tech-decisions.yml`, `AGENTS.md`, `.claude/settings.json`, `.llm/` | Never touches them. It names any block the engine reads that `.tech-decisions.yml` lacks |
 
 `tools/workflow/framework.lock` records the installed version; commit it. Update refuses to run
 from a framework checkout older than that version. Repos set up before this file existed can be

@@ -34,7 +34,7 @@ new_repo "new repo"
 mkdir -p "$REPO/src/app"; touch "$REPO/src/app/App.slnx"
 OUT=$(cd "$REPO/src/app" && bash "$FW/tools/ai-bootstrap/bootstrap-ai-repo.sh" 2>&1); CODE=$?
 check "01 works from a subfolder of a path with spaces" 0 "$CODE"
-check "02 adds exactly the documented files" ".githooks/commit-msg .githooks/pre-commit .llm/tasks.md .tech-decisions.yml AGENTS.md docs/adr/ADR_TEMPLATE.md tools/workflow/framework.lock workflow/pipelines.yml" \
+check "02 adds exactly the documented files" ".claude/settings.json .githooks/commit-msg .githooks/pre-commit .githooks/pre-push .llm/tasks.md .tech-decisions.yml AGENTS.md docs/adr/ADR_TEMPLATE.md tools/workflow/framework.lock workflow/pipelines.yml" \
   "$(cd "$REPO" && git ls-files -co | grep -v '^src/' | grep -vxF "$(cd "$FW" && git ls-files tools/workflow)" | LC_ALL=C sort | paste -sd' ' -)"
 has "03 finds a toolchain below the root" "$(grep -A1 '^toolchains' "$REPO/.tech-decisions.yml")" "default: dotnet"
 has "04 ends with what is left to do" "$OUT" "FAIL  ci: no CI configuration found"
@@ -113,16 +113,27 @@ check "25 an older framework checkout is refused" "1 " "$CODE $(changes)"
 has "26 and says why" "$OUT" "older than the version this repository uses"
 git -C "$FW" checkout -q main
 
+# The version before pre-push existed: its files and its lock lack that hook.
+new_repo hooks; boot init
+rm "$REPO/.githooks/pre-push"; sed -i.bak '/pre-push/d' "$REPO/tools/workflow/framework.lock"; rm "$REPO/tools/workflow/framework.lock.bak"
+echo '{}' > "$REPO/.claude/settings.json"
+boot update
+check "27 a hook that is new in the framework is added" y "$([ -x "$REPO/.githooks/pre-push" ] && echo y)"
+has "28 missing Claude Code hooks are reported, not added" "$OUT $(cat "$REPO/.claude/settings.json")" "missing  the workflow's hooks in .claude/settings.json"
+rm "$REPO/.githooks/pre-push"
+boot update; boot update
+check "29 a hook that was removed is not put back" "" "$(ls "$REPO/.githooks/pre-push" 2>/dev/null)"
+
 echo "safety"
 REPO="$SCRATCH"; boot init
-has "27 refuses outside a git repository" "$CODE $OUT" "1 error: not in a git repository"
+has "30 refuses outside a git repository" "$CODE $OUT" "1 error: not in a git repository"
 REPO="$FW"; boot init
-has "28 refuses to run on the framework itself" "$CODE $OUT" "1 error: this is the framework's own repository"
+has "31 refuses to run on the framework itself" "$CODE $OUT" "1 error: this is the framework's own repository"
 new_repo linked
 echo secret > "$SCRATCH/secret"; ln -s "$SCRATCH/secret" "$FW/tools/workflow/lib/link.sh"
 boot init
-has "29 never follows a symlink in the framework" "$CODE $OUT" "1 error: refusing to follow symlink"
-check "30 and writes nothing" "" "$(changes)"
+has "32 never follows a symlink in the framework" "$CODE $OUT" "1 error: refusing to follow symlink"
+check "33 and writes nothing" "" "$(changes)"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

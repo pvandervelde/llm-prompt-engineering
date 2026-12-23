@@ -92,7 +92,7 @@ exactly the context it needs, pre-extracted from your spec and `.tech-decisions.
 
 ```text
 ├── claude-agents/          # Claude Code agent definitions (full TDD + infra pipeline)
-├── agents/                 # GitHub Copilot agent definitions (*.agent.md mirrors)
+├── agents/                 # GitHub Copilot agent definitions (text generated from claude-agents/)
 ├── workflow/                # pipelines.yml - the workflow engine's pipeline schema
 ├── prompts/                 # Reusable prompt templates
 │   ├── conversation-continuation.prompt.md       # Context preservation templates
