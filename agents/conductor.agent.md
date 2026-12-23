@@ -27,8 +27,8 @@ Every `workflow <command>` below means `.\tools\workflow\workflow.ps1 <command>`
 are not on `PATH`; they're bootstrapped into the current repo by
 `tools/ai-bootstrap/bootstrap-ai-repo.ps1`/`.sh` (see `tools/workflow/README.md`), the same
 way `.tech-decisions.yml` and `AGENTS.md` are. If `tools/workflow/workflow.ps1` doesn't
-exist in this repo, stop and tell the human to run the bootstrap script (with `-Force` if
-re-syncing after a framework update) before you can proceed — do not try to locate or
+exist in this repo, stop and tell the human to run the bootstrap script
+(`update` brings an existing setup up to date) before you can proceed — do not try to locate or
 substitute a differently-installed copy of the engine.
 
 ## Step 1. Resolve Task and Pipeline

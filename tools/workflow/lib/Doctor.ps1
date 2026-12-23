@@ -1,0 +1,164 @@
+# `workflow doctor`: reports what is missing or wrong in this repository's
+# workflow setup. Reads only. Mirrors doctor.sh. Dot-sourced by workflow.ps1.
+
+$script:DoctorFailed = @()
+$script:DoctorWarned = @()
+
+function Add-DoctorResult {
+    param([string]$Level, [string]$Check, [string]$Message)
+    Write-Note ("{0,-4}  {1}: {2}" -f $Level, $Check, $Message)
+    if ($Level -eq "FAIL" -and $script:DoctorFailed -notcontains $Check) { $script:DoctorFailed += $Check }
+    if ($Level -eq "WARN" -and $script:DoctorWarned -notcontains $Check) { $script:DoctorWarned += $Check }
+}
+
+# Engine files must match what bootstrap installed. Git does the hashing, so
+# line endings don't matter.
+function Test-DoctorFiles {
+    param([string]$Root)
+    $lock = Join-Path $Root "tools/workflow/framework.lock"
+    if (-not (Test-Path $lock)) {
+        Add-DoctorResult WARN files "no tools/workflow/framework.lock, so changes to the engine can't be detected; run bootstrap-ai-repo update"
+        return
+    }
+    $bad = $false
+    foreach ($line in (Get-Content $lock)) {
+        $hash, $path = $line -split ' ', 2
+        if (-not $path -or -not $path.StartsWith("tools/workflow/", [StringComparison]::Ordinal)) { continue }
+        if (-not (Test-Path (Join-Path $Root $path) -PathType Leaf)) {
+            Add-DoctorResult FAIL files "$path is missing"; $bad = $true
+        } elseif ((git -C $Root hash-object -- $path) -cne $hash) {
+            Add-DoctorResult FAIL files "$path was changed in this repository"; $bad = $true
+        }
+    }
+    if (-not $bad) { Add-DoctorResult OK files "the engine is as installed" }
+}
+
+function Test-DoctorPipeline {
+    param([string]$Root)
+    if (-not (Test-Path (Join-Path $Root "workflow/pipelines.yml"))) { Add-DoctorResult FAIL pipeline "workflow/pipelines.yml is missing"; return }
+    $software = (Get-PipelinesData -Root $Root).pipelines.software
+    $run = @($software.phases | Where-Object { $_.id -ceq "RUN" -and $_.agent -ceq "engine" })
+    if ($run.Count -eq 0) { Add-DoctorResult WARN pipeline "the software pipeline has no RUN phase, so nothing proves the application starts" }
+    else { Add-DoctorResult OK pipeline "the software pipeline runs the application" }
+}
+
+function Test-DoctorChecks {
+    param([string]$Root)
+    $file = Join-Path $Root ".tech-decisions.yml"
+    if (-not (Test-Path $file)) { Add-DoctorResult FAIL checks ".tech-decisions.yml is missing; run bootstrap-ai-repo init"; return }
+    $toolchain = Resolve-Toolchain -Root $Root -Path $file
+    $bad = $false
+    foreach ($mode in @("fast", "full")) {
+        $raw = Get-TechRaw -Path $file -Block "checks" -Key $mode
+        if ($null -eq $raw) { $raw = if ($mode -eq "fast") { $DefaultFastChecks } else { $DefaultFullChecks } }
+        $names = @(Split-InlineList $raw | Select-Object -Unique)
+        if ($names.Count -eq 0) { Add-DoctorResult FAIL checks "checks.$mode is empty"; $bad = $true }
+        foreach ($name in $names) {
+            if ($name -ceq "stubs") { continue }
+            if (-not $toolchain) {
+                Add-DoctorResult FAIL checks "no toolchain found; set toolchains.detect or toolchains.default in .tech-decisions.yml"
+                return
+            }
+            if (-not (Get-TechValue -Path $file -Block "toolchains" -Key $name -Sub $toolchain)) {
+                Add-DoctorResult FAIL checks "checks.$mode lists $name, but toolchains.$toolchain.$name has no command"; $bad = $true
+            }
+        }
+    }
+    if (-not $bad) { Add-DoctorResult OK checks "every check has a command (toolchain: $toolchain)" }
+}
+
+function Test-DoctorRun {
+    param([string]$Root)
+    $file = Join-Path $Root ".tech-decisions.yml"
+    $smoke = Get-TechValue -Path $file -Block "run" -Key "smoke"
+    $reason = Get-TechValue -Path $file -Block "run" -Key "not_runnable"
+    if ($smoke) { Add-DoctorResult OK run "the RUN phase runs: $smoke" }
+    elseif ($reason) { Add-DoctorResult OK run "nothing to run: $reason" }
+    else { Add-DoctorResult WARN run "set run.smoke in .tech-decisions.yml to a command that starts and exercises the application, or run.not_runnable to the reason there is none" }
+}
+
+# CI should call `workflow check`, so that a local pass and a CI pass mean the
+# same thing. Only looks at the CI files themselves, not at scripts they call.
+function Test-DoctorCi {
+    param([string]$Root)
+    $specs = @(
+        ".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitea/workflows/*", ".forgejo/workflows/*",
+        ".gitlab-ci.yml", "azure-pipelines*.yml", ".azure-pipelines/*", ".circleci/config.yml",
+        "bitbucket-pipelines.yml", ".buildkite/*", ".woodpecker*", "Jenkinsfile") | ForEach-Object { ":(top)$_" }  # so PowerShell doesn't expand them
+    $paths = @(git -C $Root -c core.quotePath=false ls-files -co --exclude-standard -- @specs | Where-Object { Test-Path (Join-Path $Root $_) -PathType Leaf })
+    $calls = $false; $full = $false
+    foreach ($path in $paths) {
+        $lines = @(Get-Content (Join-Path $Root $path) | Where-Object { $_ -notmatch '^\s*(#|//)' })
+        $hits = @($lines | Where-Object { $_ -cmatch "workflow\.(sh|ps1)[`"']?\s+check([^A-Za-z_-]|$)" })
+        if ($hits.Count -eq 0) { continue }
+        $calls = $true
+        if (@($hits | Where-Object { $_ -notmatch '--fast' }).Count -gt 0) { $full = $true }
+        if (@($hits | Where-Object { $_ -match '\|\|\s*(true|:|echo|exit 0)' }).Count -gt 0) {
+            Add-DoctorResult FAIL ci "$path ignores the result of workflow check"
+        }
+        if (@($lines | Where-Object { $_ -cmatch "(continue-on-error|continueOnError|allow_failure):\s*[`"']?(true|[$])" }).Count -gt 0) {
+            Add-DoctorResult WARN ci "$path lets a step or job fail without failing the build; make sure it is not the one that runs workflow check"
+        }
+    }
+    if ($paths.Count -eq 0) { Add-DoctorResult FAIL ci "no CI configuration found; it should run: bash tools/workflow/workflow.sh check" }
+    elseif (-not $calls) { Add-DoctorResult FAIL ci "CI does not run the workflow's checks; add this step: bash tools/workflow/workflow.sh check" }
+    elseif (-not $full) { Add-DoctorResult WARN ci "CI only runs check --fast; run the full check before merging" }
+    else { Add-DoctorResult OK ci "CI runs workflow check" }
+}
+
+function Test-DoctorHooks {
+    param([string]$Root)
+    $current = git -C $Root config --get core.hooksPath
+    if ((Test-Path (Join-Path $Root ".githooks/pre-commit")) -and $current -cne ".githooks") {
+        Add-DoctorResult WARN hooks "the hooks in .githooks are off in this clone; run: git config core.hooksPath .githooks"
+    } else { Add-DoctorResult OK hooks "nothing to do" }
+}
+
+# Only with --remote: asks GitHub, as the signed-in gh user, which checks a
+# merge requires. Rulesets and classic branch protection are separate APIs.
+function Test-DoctorMerge {
+    param([string]$Root)
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Add-DoctorResult WARN merge "needs the GitHub CLI (gh)"; return }
+    # Windows PowerShell turns a native command's stderr into an error record.
+    $ErrorActionPreference = "Continue"
+    # The JSON is parsed here: Windows PowerShell mangles quotes inside a --jq argument.
+    Push-Location $Root
+    try { $info = gh repo view --json "nameWithOwner,defaultBranchRef" 2>$null } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0 -or -not $info) { Add-DoctorResult WARN merge "could not read the repository from GitHub"; return }
+    $info = ($info -join "`n") | ConvertFrom-Json
+    $repo = $info.nameWithOwner; $branch = $info.defaultBranchRef.name
+    $names = @(); $unread = $false
+    $rules = gh api "repos/$repo/rules/branches/$branch" 2>$null
+    if ($LASTEXITCODE -ne 0) { $unread = $true }
+    else {
+        $parsed = ($rules -join "`n") | ConvertFrom-Json
+        foreach ($rule in $parsed) {
+            if ($rule.type -eq "required_status_checks") { $names += @($rule.parameters.required_status_checks | ForEach-Object { $_.context }) }
+        }
+    }
+    $classic = gh api "repos/$repo/branches/$branch" 2>$null
+    if ($LASTEXITCODE -ne 0) { $unread = $true }
+    else { $names += @((($classic -join "`n") | ConvertFrom-Json).protection.required_status_checks.contexts | Where-Object { $_ }) }
+    if ($names.Count -gt 0) { Add-DoctorResult OK merge "merging into $branch requires: $($names -join ', '). Make sure one of them runs workflow check" }
+    elseif ($unread) { Add-DoctorResult WARN merge "could not read which checks $branch requires" }
+    else { Add-DoctorResult FAIL merge "no check is required to merge into $branch, so a failing check does not stop a merge" }
+}
+
+function Invoke-Doctor {
+    param([string[]]$ArgList)
+    $remote = $false
+    foreach ($a in @($ArgList | Where-Object { $_ })) {
+        if ($a -eq "--remote") { $remote = $true } else { Fail "doctor: unknown argument $a" }
+    }
+    $root = Get-RepoRoot
+    Test-DoctorFiles $root
+    Test-DoctorPipeline $root
+    Test-DoctorChecks $root
+    Test-DoctorRun $root
+    Test-DoctorCi $root
+    Test-DoctorHooks $root
+    if ($remote) { Test-DoctorMerge $root }
+    $result = if ($script:DoctorFailed.Count -gt 0) { "FAIL" } elseif ($script:DoctorWarned.Count -gt 0) { "WARN" } else { "OK" }
+    [PSCustomObject]@{ result = $result; failed = @($script:DoctorFailed); warnings = @($script:DoctorWarned) } | ConvertTo-Json -Compress
+    if ($result -eq "FAIL") { exit 1 }
+}

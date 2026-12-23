@@ -759,6 +759,57 @@ out=$(wf "$SCR29" run); code=$?
 assert_eq "140 a control planned for an open task passes RUN" "0 ADVANCE" "$code $(json_field "$out" result)"
 
 echo
+echo "Tier 12 - doctor"
+
+SCR30="$(mktemp -d)"; new_scratch "$SCR30"
+doctor() { DOC_ERR=$(cd "$SCR30" && bash tools/workflow/workflow.sh doctor "$@" 2>&1 >"$SCR30/.llm/doctor.out"); DOC_CODE=$?; DOC_OUT=$(cat "$SCR30/.llm/doctor.out"); }
+ci_file() { mkdir -p "$SCR30/.github/workflows"; printf '%b' "$1" > "$SCR30/.github/workflows/ci.yml"; }
+write_lock() { { echo "# comment"; echo "framework abc"; (cd "$SCR30" && for f in tools/workflow/workflow.sh workflow/pipelines.yml; do echo "$(git hash-object "$f") $f"; done); } > "$SCR30/tools/workflow/framework.lock"; }
+doctor
+assert_eq "141 no CI configuration fails, no lock file only warns" '1 {"result":"FAIL","failed":["ci"],"warnings":["files"]}' "$DOC_CODE $DOC_OUT"
+write_lock
+ci_file 'steps:\n  - run: make test\n  # bash tools/workflow/workflow.sh check\n'
+doctor
+assert_eq "142 CI that only mentions the check in a comment fails" '1 {"result":"FAIL","failed":["ci"],"warnings":[]}' "$DOC_CODE $DOC_OUT"
+ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check\n'
+doctor
+assert_eq "143 a healthy repository is OK" '0 {"result":"OK","failed":[],"warnings":[]}' "$DOC_CODE $DOC_OUT"
+ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check || true\n'
+doctor
+assert_contains "144 CI that ignores the result fails" "$DOC_ERR" "ci.yml ignores the result"
+ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check\n    continue-on-error: true\n'
+doctor
+assert_eq "145 continue-on-error warns" '0 {"result":"WARN","failed":[],"warnings":["ci"]}' "$DOC_CODE $DOC_OUT"
+ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check --fast\n'
+doctor
+assert_contains "146 CI that only runs the fast check warns" "$DOC_ERR" "CI only runs check --fast"
+ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check\n'
+echo "# edited" >> "$SCR30/tools/workflow/workflow.sh"
+echo "# edited" >> "$SCR30/workflow/pipelines.yml"
+doctor
+assert_eq "147 an edited engine file fails, an edited pipeline does not" '1 {"result":"FAIL","failed":["files"],"warnings":[]}' "$DOC_CODE $DOC_OUT"
+write_lock
+sed -i 's/agent: "engine"/agent: "Coder"/' "$SCR30/workflow/pipelines.yml"
+sed -i 's/smoke: .*/smoke: null/; s/^  full: .*/  full: [build, lint]/' "$SCR30/.tech-decisions.yml"
+mkdir -p "$SCR30/.githooks"; echo x > "$SCR30/.githooks/pre-commit"
+doctor
+assert_eq "148 no RUN phase, no smoke, a check without a command, hooks off" '1 {"result":"FAIL","failed":["checks"],"warnings":["pipeline","run","hooks"]}' "$DOC_CODE $DOC_OUT"
+FAKE_BIN="$(mktemp -d)"
+cat > "$FAKE_BIN/gh" <<'GH'
+#!/bin/sh
+case "$*" in
+  "repo view"*) echo "o/r main" ;;
+  *rules/branches*) [ "$FAKE_GH" != unreadable ] || exit 1; [ "$FAKE_GH" != required ] || echo "build" ;;
+  *) echo "" ;;
+esac
+GH
+chmod +x "$FAKE_BIN/gh"
+gh_case() { DOC_ERR=$(cd "$SCR30" && PATH="$FAKE_BIN:$PATH" FAKE_GH="$1" bash tools/workflow/workflow.sh doctor --remote 2>&1 >/dev/null); }
+gh_case required; assert_contains "149 --remote names the required checks" "$DOC_ERR" "OK    merge: merging into main requires: build."
+gh_case none; assert_contains "150 no required check fails" "$DOC_ERR" "FAIL  merge: no check is required"
+gh_case unreadable; assert_contains "151 unreadable rules only warn" "$DOC_ERR" "WARN  merge: could not read which checks"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"

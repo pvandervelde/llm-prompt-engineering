@@ -247,6 +247,29 @@ Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any pha
   if any task isn't `done`, any non-infrastructure task has no demo, any stub remains, or any
   security control is missing or still `planned`.
 
+### `doctor [--remote]`
+
+Reports what is missing or wrong in this repository's workflow setup. It only reads, and needs no
+active task. Each finding is a line on stderr; stdout has the summary:
+
+```json
+{"result": "FAIL", "failed": ["ci"], "warnings": ["run"]}
+```
+
+| Check | `FAIL` (exit `1`) | `WARN` (exit `0`) |
+|---|---|---|
+| `files` | An engine file is missing, or differs from what bootstrap installed | No `framework.lock` to compare with |
+| `pipeline` | `workflow/pipelines.yml` is missing | The software pipeline has no `RUN` phase |
+| `checks` | No toolchain, an empty check list, or a listed check without a command | |
+| `run` | | Neither `run.smoke` nor `run.not_runnable` is set |
+| `ci` | No CI file calls `workflow check`, or its result is ignored with `\|\|` | Only `check --fast` is called, or the CI file lets a step fail |
+| `hooks` | | The hooks in `.githooks` are off in this clone |
+| `merge` | With `--remote`: no check is required to merge into the default branch | The rules couldn't be read |
+
+`ci` looks for the command in the CI files themselves. If your CI calls it through another script,
+`doctor` can't see that. It never changes CI: that belongs to your repository or its template.
+`--remote` asks GitHub through your signed-in `gh`; nothing else in the engine uses the network.
+
 ### `complete --task <id> [--pipeline <name>]`
 
 Only succeeds once the pipeline has reached its last phase (state file's `Current Phase` is
