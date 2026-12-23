@@ -125,7 +125,7 @@ Before writing any code, identify implementation choices that have significant o
 - **Use the exact types from the interface specification** (or component spec if Domain is Frontend)
 - If stub files exist, work from those stubs
 - If types are defined but function bodies are empty, keep them empty for now
-- Use placeholder comments like `// TODO: implement` or `throw new Error("Not implemented")` in function bodies
+- Mark any placeholder body `STUB(<task id>)` in a comment on the same line or the line above. A stub owned by this task must be gone before you finish; leave one behind only for a later task that exists in `.llm/tasks.md`. The same applies to fakes and hardcoded results on a production path
 - **Verify types match interface spec exactly** - don't improvise
 - **Reuse types from shared registry** - don't duplicate
 - Focus on the API contract defined in the interface spec
@@ -233,7 +233,8 @@ If Domain is Frontend:
 
 ### 12. **Mark Task Complete**
 
-- Change `[ ]` to `[x]` in `./.llm/tasks.md`. Do not modify other items or commit the file.
+- Run the task's `demo` command and see it pass. If this task creates or changes a check, a CI job, the smoke command or a demo, also show that it fails on a deliberately broken input, then revert the breakage and report what you did.
+- Change `[ ]` to `[x]` in `./.llm/tasks.md`, only for subtasks that are finished: `workflow complete` refuses a task with unticked items. Do not modify other items or commit the file.
 
 ### 13. **Document TDD Discoveries**
 

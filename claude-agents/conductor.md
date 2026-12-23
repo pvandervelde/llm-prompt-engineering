@@ -5,7 +5,7 @@ description: >
   implement a feature, fix a bug, or complete any task from .llm/tasks.md — invoke this
   agent first. Do not implement code directly. This agent drives both pipelines defined in
   workflow/pipelines.yml (software: RED → GREEN → REFACTOR → AUDIT+SECURITY → DOCUMENT →
-  VERIFY; infrastructure: IMPLEMENT → SECURITY → VERIFY) by calling the workflow engine
+  RUN → VERIFY; infrastructure: IMPLEMENT → SECURITY → VERIFY) by calling the workflow engine
   (`tools/workflow/workflow.ps1` / `.sh`) for every branch decision, phase transition, and
   gate — then dispatching the named subagent for each phase via the Task tool.
 tools:
@@ -127,11 +127,20 @@ today under `minimal` — see `skipOnTier` in `pipelines.yml`). You never decide
 yourself and never tell a dispatched agent to skip its phase: if `workflow next` didn't
 return it, it isn't happening this task.
 
+## Step 2c. Record the Baseline (software pipeline)
+
+Skip if `## Existing Work` already has a `Baseline` entry. Otherwise run `workflow check` before
+dispatching anyone, and append `Baseline: PASS` or `Baseline: FAIL (<failed names>)` to
+`## Existing Work`. If it fails, tell the user which checks were already broken and stop until
+they decide what to do: the `RUN` phase will need them green. The only exception is the first
+task of a new application, where there may be nothing to build yet; record it and continue.
+
 ## Step 3. Drive the Pipeline
 
 Loop:
 
-1. Run `workflow next`. If `status` is `complete`, go to Step 4.
+1. Run `workflow next`. If `status` is `complete`, go to Step 4. If the returned `agent` is
+   `engine` (the `RUN` phase), dispatch nobody: go to Step 3a, then back to 1.
 2. For each `{phase, agent}` in `phases` (more than one means a parallel stage — dispatch
    all of them now, do not wait for one before starting the other): invoke that agent via
    the Task tool with a prompt built from the state file:
@@ -191,11 +200,32 @@ Loop:
    your own judgment. Resume (re-run this loop from step 1) once the user confirms the
    blocker is resolved.
 
+## Step 3a. The RUN Phase
+
+Run `workflow run`. It runs the full checks, scans for stubs, runs the smoke command, then
+the demo of every finished slice and this one. Its exit codes are the verdict, so
+`workflow gate` refuses this phase.
+
+- `ADVANCE` → continue the loop.
+- `FAIL` → relay the names in `failed` and the relevant output from `.llm/run/<name>.log`,
+  and stop, as for any other failed gate. After the fix, run `workflow run` again. Never
+  edit a check, demo or `run` setting to get past a failure.
+- `PAUSE` with `reason: "run-not-configured"` → ask the human for a `run.smoke` command, or a
+  reason to record in `run.not_runnable`. Do not choose `not_runnable` yourself.
+
 ## Step 4. Completion
 
-Run `workflow complete --task <id>`. If the last gate's `onPass` was `"open-pr"`, open the
+Run `workflow complete --task <id>`. If it reports unticked items, relay them: either the
+work is missing or the list is wrong, and that is not yours to decide. If the last gate's `onPass` was `"open-pr"`, open the
 PR now. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
 the user: what was implemented, test/audit/security evidence, the PR link.
+
+## Step 5. Release Check
+
+When `workflow tasks next` returns `all-done`, run `workflow run --release` before calling the
+work finished. It fails if any stub or open task remains, or if any check, the smoke command
+or any slice's demo fails. Report the result as it is. `none-ready` is different: tasks remain,
+but all are blocked.
 
 ## Resuming an Interrupted Pipeline
 

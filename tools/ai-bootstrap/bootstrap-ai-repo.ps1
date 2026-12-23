@@ -591,6 +591,23 @@ toolchains:
     structural_search:  "ast-grep --lang typescript"
     test_paths:        ["**/*.test.ts", "**/*.spec.ts", "tests/"]
 
+# What ``workflow check`` runs, by toolchain key (see tools/workflow/README.md).
+# CI should call ``./tools/workflow/workflow.sh check`` rather than repeat these.
+# A listed name whose command is null fails: remove the name instead.
+# ``stubs`` is built in: every stub must carry STUB(<task id>).
+checks:
+  fast: [format_check, build]
+  full: [format_check, lint, build, test, stubs]
+
+# How the RUN phase proves the application works. ``smoke`` must start it with
+# production-like configuration, exercise it, stop it, and exit non-zero on any
+# failure. If there is nothing to run, set not_runnable to the reason instead.
+# RUN pauses until one of the two is set.
+run:
+  smoke: null          # e.g. "./scripts/smoke.sh"
+  not_runnable: null   # e.g. "library, no executable"
+  timeout_seconds: 300
+
 # Mutation targets are per-engine because operator sets and denominators differ
 # and scores are not comparable across engines.
 mutation_targets:

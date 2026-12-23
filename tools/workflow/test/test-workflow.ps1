@@ -55,12 +55,39 @@ function Get-JsonField([string]$Json, [string]$Field) {
     return ""
 }
 
+# Writes a .tech-decisions.yml whose commands work in any shell on any OS.
+function Set-GoodConfig([string]$Dir, [string]$Smoke = "git --version", [string]$Test = "git --version") {
+    @"
+toolchains:
+  default: fake  # comment
+  detect:
+    - if_exists: "*.nomatch|nomatch.txt"
+      toolchain: other
+  fake:
+    build: "git --version"
+    test:  "$Test"
+    lint:  null
+checks:
+  fast: [build]
+  full: [build, test]  # comment
+run:
+  smoke: "$Smoke"
+  not_runnable: null
+"@ | Set-Content "$Dir/.tech-decisions.yml"
+}
+
+# Replaces text in one file by regex.
+function Edit-File([string]$Path, [string]$Pattern, [string]$Replacement) {
+    (Get-Content $Path) -replace $Pattern, $Replacement | Set-Content $Path
+}
+
 function New-Scratch([string]$Dir) {
     if (Test-Path $Dir) { Remove-Item -Recurse -Force $Dir }
     New-Item -ItemType Directory -Path "$Dir/workflow", "$Dir/tools/workflow", "$Dir/docs/spec", "$Dir/.llm/spec-review" -Force | Out-Null
     Copy-Item $PipelinesYml "$Dir/workflow/pipelines.yml"
     Copy-Item -Recurse $LibDir "$Dir/tools/workflow/lib"
     Copy-Item $WorkflowPs1 "$Dir/tools/workflow/workflow.ps1"
+    Set-GoodConfig $Dir
     Push-Location $Dir
     try {
         git init -q
@@ -127,7 +154,9 @@ Assert-Contains "10 both parallel phases done -> advances to DOCUMENT" $r.Output
 
 Invoke-Wf $scr @("gate", "--phase", "DOCUMENT", "--verdict", "done") | Out-Null
 $r = Invoke-Wf $scr @("next")
-Assert-Contains "11 advances to VERIFY" $r.Output '"phase":"VERIFY"'
+Assert-Contains "11 advances to RUN, which the engine executes" $r.Output '"phase":"RUN","agent":"engine"'
+$r = Invoke-Wf $scr @("run")
+Assert-Eq "11b a passing run advances to VERIFY" "VERIFY" (Get-JsonField $r.Output "nextPhase")
 
 $r = Invoke-Wf $scr @("gate", "--phase", "VERIFY", "--verdict", "PASS")
 Assert-Eq "12 VERIFY PASS triggers onPass=open-pr" "open-pr" (Get-JsonField $r.Output "onPass")
@@ -359,7 +388,7 @@ Assert-Contains "50 tasks next advances once the dependency is done" $r.Output '
 
 Set-FirstReadyDone $scr9
 $r = Invoke-Wf $scr9 @("tasks", "next")
-Assert-Eq "51 tasks next reports none-ready once every task is done" '{"task":null,"reason":"none-ready"}' $r.Output
+Assert-Eq "51 tasks next reports all-done once every task is done" '{"task":null,"reason":"all-done"}' $r.Output
 
 @'
 - [ ] 2.0 A
@@ -406,6 +435,7 @@ criticality: domain_logic
 specRefs: []
 status: ready
 domain: backend
+demo: "git --version"
 ```
 '@ | Set-Content (Join-Path $scr10 ".llm/tasks.md")
 Invoke-Wf $scr10 @("init", "--task", "c1", "--pipeline", "software") | Out-Null
@@ -416,6 +446,7 @@ Invoke-Wf $scr10 @("gate", "--phase", "REFACTOR", "--verdict", "CLEAN") | Out-Nu
 Invoke-Wf $scr10 @("gate", "--phase", "AUDIT", "--verdict", "CLEAR") | Out-Null
 Invoke-Wf $scr10 @("gate", "--phase", "SECURITY", "--verdict", "CLEAR") | Out-Null
 Invoke-Wf $scr10 @("gate", "--phase", "DOCUMENT", "--verdict", "done") | Out-Null
+Invoke-Wf $scr10 @("run") | Out-Null
 Invoke-Wf $scr10 @("gate", "--phase", "VERIFY", "--verdict", "PASS") | Out-Null
 Invoke-Wf $scr10 @("complete", "--task", "c1") | Out-Null
 $content = Get-Content (Join-Path $scr10 ".llm/tasks.md") -Raw
@@ -475,7 +506,7 @@ if ($r.Output.Contains('"phase":"AUDIT"')) {
 $r = Invoke-Wf $scr12 @("gate", "--phase", "SECURITY", "--verdict", "CLEAR")
 Assert-Eq "69 gate on SECURITY advances to DOCUMENT even under tier:minimal (the skip is lazy)" "DOCUMENT" (Get-JsonField $r.Output "nextPhase")
 $r = Invoke-Wf $scr12 @("next")
-Assert-Contains "70 next under tier:minimal returns VERIFY directly (DOCUMENT auto-skipped)" $r.Output '"phase":"VERIFY"'
+Assert-Contains "70 next under tier:minimal returns RUN directly (DOCUMENT auto-skipped, RUN never is)" $r.Output '"phase":"RUN"'
 $stateContent12 = Get-Content (Join-Path $scr12 ".llm/workflow-state.md") -Raw
 Assert-Contains "70b a skipOnTier skip leaves an audit-trail entry Verifier can recognize as exempt" $stateContent12 "AUDIT: skipped (tier: minimal, skipOnTier)"
 
@@ -518,8 +549,9 @@ Write-Host "Tier 8 - the gate fails closed (verdicts, phase order, malformed inp
 # Drives a fresh scratch repo up to (not past) the named software phase.
 function Step-To([string]$Dir, [string]$Stop) {
     Invoke-Wf $Dir @("init", "--task", "g1", "--pipeline", "software") | Out-Null
-    foreach ($p in @("SPEC_REVIEW_GATE", "RED", "GREEN", "REFACTOR", "AUDIT", "SECURITY", "DOCUMENT")) {
+    foreach ($p in @("SPEC_REVIEW_GATE", "RED", "GREEN", "REFACTOR", "AUDIT", "SECURITY", "DOCUMENT", "RUN")) {
         if ($p -eq $Stop) { return }
+        if ($p -eq "RUN") { Invoke-Wf $Dir @("run") | Out-Null; continue }
         Invoke-Wf $Dir @("gate", "--phase", $p, "--verdict", "done") | Out-Null
     }
 }
@@ -564,6 +596,140 @@ $r = Invoke-Wf $scr18 @("gate", "--phase", "SECURITY", "--verdict", "CLEAR")
 Assert-Eq "89 parallel phases may gate in either order" "0" $r.ExitCode
 $r = Invoke-Wf $scr18 @("gate", "--phase", "SECURITY", "--verdict", "FAIL")
 Assert-Eq "90 re-gating a phase that already passed is rejected" "1" $r.ExitCode
+
+Write-Host ""
+Write-Host "Tier 9 - check, run, demos and stubs"
+
+# An empty demo omits the field.
+function Set-TaskFile([string]$Dir, [string]$Status1, [string]$Demo1, [string]$Demo2) {
+    $out = @()
+    foreach ($n in 1, 2) {
+        $status = if ($n -eq 1) { $Status1 } else { "ready" }
+        $demo = if ($n -eq 1) { $Demo1 } else { $Demo2 }
+        $out += "- [ ] s$n Slice", "", '```yaml', "id: `"s$n`"", 'title: "Slice"', "deps: []", "status: $status", "domain: backend"
+        if ($demo) { $out += "demo: `"$demo`"" }
+        $out += '```', ""
+    }
+    $out | Set-Content "$Dir/.llm/tasks.md"
+}
+function Step-ToRun([string]$Dir, [string]$Task) {
+    Invoke-Wf $Dir @("init", "--task", $Task, "--pipeline", "software") | Out-Null
+    foreach ($p in @("SPEC_REVIEW_GATE", "RED", "GREEN", "REFACTOR", "AUDIT", "SECURITY", "DOCUMENT")) {
+        Invoke-Wf $Dir @("gate", "--phase", $p, "--verdict", "done") | Out-Null
+    }
+}
+function Get-Fields($R, [string[]]$Names) {
+    return (@($R.ExitCode) + @($Names | ForEach-Object { Get-JsonField $R.Output $_ })) -join " "
+}
+
+$scr20 = Join-Path $env:TEMP "wf-ps-t20-$(Get-Random)"
+New-Scratch $scr20
+$r = Invoke-Wf $scr20 @("check")
+Assert-Eq "91 check passes and exits 0 when every command does" "0 PASS 2" (Get-Fields $r @("result", "steps"))
+$r = Invoke-Wf $scr20 @("check", "--fast")
+Assert-Eq "92 check --fast runs only checks.fast" "1" (Get-JsonField $r.Output "steps")
+Set-GoodConfig $scr20 -Test "git no-such-command"
+$r = Invoke-Wf $scr20 @("check")
+Assert-Eq "93 one failing command fails check" "1 FAIL" (Get-Fields $r @("result"))
+Assert-Contains "94 check names what failed" $r.Output '"failed":["test"]'
+Assert-Contains "95 check keeps the failing command's output" (Get-Content "$scr20/.llm/check/test.log" -Raw) "no-such-command"
+Edit-File "$scr20/.tech-decisions.yml" 'full: .*' 'full: [build, lint]'
+$r = Invoke-Wf $scr20 @("check")
+Assert-Contains "96 a listed check with no command fails instead of being skipped" $r.Output '"failed":["lint"]'
+Edit-File "$scr20/.tech-decisions.yml" 'full: .*' 'full: []'
+$r = Invoke-Wf $scr20 @("check")
+Assert-Eq "97 an empty check list is an error, not a pass" "1" $r.ExitCode
+Remove-Item -Force "$scr20/.tech-decisions.yml"
+$r = Invoke-Wf $scr20 @("check")
+Assert-Eq "98 check without .tech-decisions.yml fails" "1 FAIL" (Get-Fields $r @("result"))
+Set-GoodConfig $scr20
+New-Item -ItemType Directory "$scr20/deep/er" | Out-Null
+"x" | Set-Content "$scr20/deep/er/x.nomatch"
+$r = Invoke-Wf $scr20 @("check")
+Assert-Eq "99 toolchain detection finds a match in a subfolder" "other" (Get-JsonField $r.Output "toolchain")
+
+$scr21 = Join-Path $env:TEMP "wf-ps-t21-$(Get-Random)"
+New-Scratch $scr21
+Step-ToRun $scr21 "s1"
+$r = Invoke-Wf $scr21 @("gate", "--phase", "RUN", "--verdict", "PASS")
+Assert-Eq "100 no verdict can gate RUN" "1" $r.ExitCode
+Set-GoodConfig $scr21 -Smoke "git no-such-command"
+$r = Invoke-Wf $scr21 @("run")
+Assert-Eq "101 a failing smoke command fails RUN" "1 FAIL" (Get-Fields $r @("result"))
+$r = Invoke-Wf $scr21 @("next")
+Assert-Contains "102 RUN is still due after a failure" $r.Output '"phase":"RUN"'
+Edit-File "$scr21/.tech-decisions.yml" 'smoke: .*' 'smoke: null'
+$r = Invoke-Wf $scr21 @("run")
+Assert-Eq "103 RUN pauses when neither smoke nor not_runnable is set" "1 PAUSE run-not-configured" (Get-Fields $r @("result", "reason"))
+Edit-File "$scr21/.tech-decisions.yml" 'not_runnable: .*' 'not_runnable: "a library"'
+Set-TaskFile $scr21 "ready" "" "git --version"
+$r = Invoke-Wf $scr21 @("run")
+Assert-Contains "104 a slice without a demo fails RUN" $r.Output '"failed":["demo-s1"]'
+Set-TaskFile $scr21 "ready" "git --version" "git no-such-command"
+$r = Invoke-Wf $scr21 @("run")
+Assert-Eq "105 not_runnable skips smoke only, and later slices' demos are not run" "0 ADVANCE 4" (Get-Fields $r @("result", "steps"))
+Assert-Contains "106 the skipped smoke is recorded" (Get-Content "$scr21/.llm/workflow-state.md" -Raw) "smoke skipped (run.not_runnable)"
+$r = Invoke-Wf $scr21 @("run")
+Assert-Eq "107 run outside an engine phase is rejected" "1" $r.ExitCode
+
+$scr22 = Join-Path $env:TEMP "wf-ps-t22-$(Get-Random)"
+New-Scratch $scr22
+Step-ToRun $scr22 "s2"
+Set-TaskFile $scr22 "done" "git no-such-command" "git --version"
+$r = Invoke-Wf $scr22 @("run")
+Assert-Contains "108 a broken demo from an earlier slice fails RUN" $r.Output '"failed":["demo-s1"]'
+Set-TaskFile $scr22 "done" "git status" "git --version"
+New-Item -ItemType Directory "$scr22/src", "$scr22/tests" | Out-Null
+'throw new NotImplementedException();' | Set-Content "$scr22/src/a.cs"
+$r = Invoke-Wf $scr22 @("run")
+Assert-Contains "109 a stub with no owner fails RUN" $r.Output '"failed":["stubs"]'
+Assert-Contains "110 the stub log gives the location" (Get-Content "$scr22/.llm/run/stubs.log" -Raw) "src/a.cs:1: no owning task"
+'throw new NotImplementedException(); // STUB(s2)' | Set-Content "$scr22/src/a.cs"
+$r = Invoke-Wf $scr22 @("run")
+Assert-Contains "111 a stub owned by the task being finished fails RUN" $r.Output '"failed":["stubs"]'
+'throw new NotImplementedException(); // STUB(s9)' | Set-Content "$scr22/src/a.cs"
+$r = Invoke-Wf $scr22 @("run")
+Assert-Contains "112 a stub owned by an unknown task fails RUN" $r.Output '"failed":["stubs"]'
+'// STUB(s3): returned later', 'throw new NotImplementedException();' | Set-Content "$scr22/src/a.cs"
+'- [ ] s3 Later', '', '```yaml', 'id: "s3"', 'title: "Later"', 'deps: []', 'status: ready', 'domain: backend', 'demo: "git --version"', '```' | Add-Content "$scr22/.llm/tasks.md"
+'Assert.Throws<NotImplementedException>();' | Set-Content "$scr22/tests/a.cs"
+$r = Invoke-Wf $scr22 @("run")
+Assert-Eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" (Get-Fields $r @("result"))
+$r = Invoke-Wf $scr22 @("run", "--release")
+Assert-Contains "114 release fails on the stub and on open tasks" $r.Output '"failed":["stubs","task-s2","task-s3"]'
+Remove-Item "$scr22/src/a.cs"
+Edit-File "$scr22/.llm/tasks.md" '^status: ready' 'status: done'
+$r = Invoke-Wf $scr22 @("run", "--release")
+Assert-Eq "115 release passes with every task done and no stubs" "0 PASS" (Get-Fields $r @("result"))
+Remove-Item "$scr22/.llm/tasks.md"
+$r = Invoke-Wf $scr22 @("run", "--release")
+Assert-Eq "116 release without structured tasks fails" "1 FAIL" (Get-Fields $r @("result"))
+
+$scr23 = Join-Path $env:TEMP "wf-ps-t23-$(Get-Random)"
+New-Scratch $scr23
+Step-To $scr23 "VERIFY"
+Invoke-Wf $scr23 @("gate", "--phase", "VERIFY", "--verdict", "PASS") | Out-Null
+'- [ ] g1 Slice', '  - [x] 1.1 Built', '  - [ ] 1.2 Wired in', '- [ ] g2 Other', '  - [ ] 2.1 Later' | Set-Content "$scr23/.llm/tasks.md"
+$r = Invoke-Wf $scr23 @("complete", "--task", "g1")
+Assert-Eq "117 complete refuses a task with unticked items" "1" $r.ExitCode
+Assert-Contains "118 complete names the unticked items of that task only" $r.Output 'unticked items: 1.2"'
+Edit-File "$scr23/.llm/tasks.md" '\[ \] 1.2' '[x] 1.2'
+$r = Invoke-Wf $scr23 @("complete", "--task", "g1")
+Assert-Eq "119 complete succeeds once they are ticked" "true" (Get-JsonField $r.Output "taskMarked")
+
+$scr24 = Join-Path $env:TEMP "wf-ps-t24-$(Get-Random)"
+New-Scratch $scr24
+Step-ToRun $scr24 "s1"
+'while ($true) { Start-Sleep 1 }' | Set-Content "$scr24/hang.ps1"
+Set-GoodConfig $scr24 -Smoke "pwsh -NoProfile -File hang.ps1"
+'  timeout_seconds: 1' | Add-Content "$scr24/.tech-decisions.yml"
+$r = Invoke-Wf $scr24 @("run")
+Assert-Eq "120 a smoke command that never ends is stopped and fails" "1 FAIL" (Get-Fields $r @("result"))
+
+$scr25 = Join-Path $env:TEMP "wf-ps-t25-$(Get-Random)"
+New-Scratch $scr25
+$r = Invoke-Wf $scr25 @("next")
+Assert-Contains "121 an error raised inside a captured call still reaches stdout" $r.Output "no active task"
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

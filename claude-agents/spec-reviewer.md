@@ -44,6 +44,13 @@ You audit outputs, not intent. The Architect already challenged the *inputs* to 
 - Every task in `.llm/tasks.md` references ≥1 valid assertion ID (no dangling or nonexistent references)
 - Every screen state documented in `docs/spec/ux/screens/` has a corresponding UX assertion, for frontend work
 
+For software tasks, also check that the plan stays runnable:
+
+- The first task is a walking skeleton: it starts the real application and sets `run.smoke` (or `run.not_runnable` with a reason) in `.tech-decisions.yml`. Skip this for a plan that adds to an application whose `run` block is already set
+- Every task has a `demo` that exercises the running system, not just a build or unit-test command
+- No task is a horizontal layer whose result cannot be shown until a later task
+- Every stub in the source carries `STUB(<task id>)` naming a task in `.llm/tasks.md`; none is still `STUB(unassigned)`
+
 ### 4. Vocabulary Discipline
 
 - Every domain term used in assertions, interface specs, and UX copy is defined in `docs/spec/vocabulary.md`
@@ -119,6 +126,9 @@ CLEAR / BLOCKED
 - Two assertions contradict each other
 - Stubs do not compile / type-check
 - A task in `.llm/tasks.md` references a non-existent assertion ID
+- A software task has no `demo`, or its `demo` does not exercise the running system
+- No task makes the application runnable, and `run` is not already set in `.tech-decisions.yml`
+- A stub has no owning task
 
 Otherwise **CLEAR**, even if Major/Minor/Suggestion findings exist — those are handed back for awareness, not as a gate.
 

@@ -30,6 +30,7 @@ flowchart TD
         AUDIT["AUDIT<br/>(QA Engineer)"]
         SECURITY["SECURITY<br/>(Security Reviewer)"]
         DOCUMENT["DOCUMENT<br/>(Doc Writer)"]
+        RUN["RUN<br/>(engine: workflow run)"]
         VERIFY["VERIFY<br/>(Verifier)"]
         PR1(["Open PR"])
 
@@ -45,7 +46,9 @@ flowchart TD
         SECURITY -.->|"PAUSE: critical-finding"| Human
         AUDIT --> DOCUMENT
         SECURITY --> DOCUMENT
-        DOCUMENT --> VERIFY
+        DOCUMENT --> RUN
+        RUN -.->|"PAUSE: run not configured<br/>FAIL: any check, smoke or demo"| Human
+        RUN --> VERIFY
         VERIFY -.->|"PAUSE: fail"| Human
         VERIFY -->|"ADVANCE (onPass: open-pr)"| PR1
     end
@@ -76,7 +79,7 @@ auto-advancing past it):
   checked lazily by `next`, not by `gate` — a `gate` call on `REFACTOR` still advances
   `Current Phase` to `AUDIT` in the state file exactly as drawn; it's the *following*
   `next` call that notices the tier, marks `AUDIT` done unseen, and returns `SECURITY`
-  (or `VERIFY`, once `DOCUMENT` is skipped the same way) instead.
+  (or `RUN`, once `DOCUMENT` is skipped the same way) instead. `RUN` is never skipped.
 
 ## Top-level shape
 
@@ -109,7 +112,7 @@ does not manage branch resolution for it — add the block if that changes.
 | Key | Meaning |
 |---|---|
 | `id` | phase identifier, matches the `## Current Phase` value written to the state file |
-| `agent` | exact dispatch name — must match the target agent's `name:` field verbatim |
+| `agent` | exact dispatch name — must match the target agent's `name:` field verbatim. The reserved value `engine` means no agent: `workflow run` executes the phase and `workflow gate` refuses it |
 | `advance` | `auto` (proceed once the agent returns, subject to `pauseWhen`), or `conditional` (see `skipWhen`) |
 | `pauseWhen` | list of reason strings (below) that force a human gate instead of auto-advancing |
 | `parallelWith` | list of phase `id`s that run concurrently with this one; both must clear before the engine advances past either |

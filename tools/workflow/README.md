@@ -8,7 +8,7 @@ a general YAML parser). Pick whichever matches your shell; both read the same
 can be resumed with the other.
 
 All commands print one JSON object to stdout. Errors print `{"error": "..."}` and exit
-non-zero.
+non-zero. `check` and `run` also print progress to stderr.
 
 ## How It Fits Together
 
@@ -21,7 +21,7 @@ make the engine itself run.
 flowchart LR
     subgraph Inputs
         PY["workflow/pipelines.yml<br/>(phase graph, gates, dispatch names)"]
-        TD[".tech-decisions.yml<br/>(toolchains, mutation_targets,<br/>criticality, classify, risk_paths)"]
+        TD[".tech-decisions.yml<br/>(toolchains, checks, run, mutation_targets,<br/>criticality, classify, risk_paths)"]
         AS["docs/spec/assertions.md<br/>(YAML blocks, #59)"]
         TK[".llm/tasks.md<br/>(YAML blocks, #60)"]
     end
@@ -88,6 +88,7 @@ sequenceDiagram
         par for each phase returned (more than one only in a parallel stage)
             C->>A: dispatch with pre-extracted context
             A-->>C: verdict + findings
+            Note over C,W: if agent is "engine" (RUN), call run instead of dispatching and gating
             C->>W: gate --phase X --verdict V [--reason ...] [--actual N --target N]
             W->>S: record result; advance past the phase, or pause
             W-->>C: "{result: ADVANCE | PAUSE | FAIL, nextPhase, onPass}"
@@ -172,10 +173,76 @@ Applies the deterministic gate logic and returns one of `ADVANCE | PAUSE | FAIL`
 - `onPass` surfaces a declared side effect (currently only `open-pr`) for the conductor to
   perform — the engine itself never touches GitHub.
 
+### `check [--fast]`
+
+Runs this repo's own checks and reports the outcome. It needs no active task, so developers
+and CI can use the same command:
+
+```bash
+./tools/workflow/workflow.sh check          # checks.full
+./tools/workflow/workflow.sh check --fast   # checks.fast
+```
+
+```json
+{"result": "FAIL", "mode": "full", "toolchain": "dotnet", "steps": 5, "failed": ["lint"], "logs": ".llm/check"}
+```
+
+- `checks.fast` and `checks.full` in `.tech-decisions.yml` list keys from the resolved
+  toolchain's block. Add your own check by adding a key there and naming it in the list.
+  Without a `checks` block the defaults are `[format_check, build]` and
+  `[format_check, lint, build, test, stubs]`.
+- Every check runs even if an earlier one failed. Output goes to `.llm/check/<name>.log`, and
+  the end of each failing log is printed. Exits `1` if anything failed.
+- A listed check with no command **fails**. Remove the name from the list if you don't want it.
+- The toolchain is the first `toolchains.detect` entry matching a file anywhere in the repo,
+  else `toolchains.default`.
+- Commands run through `bash` in `workflow.sh`, and in `workflow.ps1` on Linux/macOS. On
+  Windows, `workflow.ps1` uses `cmd`.
+- `stubs` is built in, see below.
+
+**Stubs.** Unfinished code (`NotImplementedException`, `todo!()`, `new Error("TODO")`, ...) must
+name the task that will finish it, on the same line or the line above. Mark fakes and hardcoded
+results the same way:
+
+```csharp
+throw new NotImplementedException(); // STUB(3.0): secrets come from AWS
+```
+
+The check fails when a stub has no owner, or its task is finished or not in `.llm/tasks.md`. If
+`.llm/tasks.md` isn't there (usual in CI), only a missing owner is reported. Override the
+search with `patterns` (one extended regex) and `exclude` (a list of globs, which replaces the
+default list of tests and docs) under `stubs:` in `.tech-decisions.yml`.
+
+### `run [--release] [--pipeline <name>]`
+
+Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any phase whose
+`agent` is `engine`. In order it runs:
+
+1. every check in `checks.full`, plus the stub scan, which also rejects stubs owned by the
+   current task
+2. `run.smoke`, which must start the application with production-like configuration, exercise
+   it, stop it, and exit non-zero on any failure
+3. the `demo:` command of every finished task in `.llm/tasks.md`, and of the current one
+
+```json
+{"result": "ADVANCE", "nextPhase": "VERIFY", "onPass": null, "steps": 8, "failed": [], "logs": ".llm/run"}
+```
+
+- Any failure gives `FAIL` and exit `1`, and leaves `RUN` as the current phase.
+- With neither `run.smoke` nor `run.not_runnable` set, the result is `PAUSE` with
+  `"reason": "run-not-configured"`. `not_runnable` (a reason, for a library for example) skips
+  only the smoke command, and the skip is recorded in the state file.
+- A structured task without a `demo:` fails when it is the current task. Finished tasks without
+  one are only noted, so plans made before this field existed can continue.
+- Smoke and demo commands are stopped, and fail, after `run.timeout_seconds` (default 300).
+- `--release` needs no active task. It runs all of the above for the whole plan, and also fails
+  if any task isn't `done`, any non-infrastructure task has no demo, or any stub remains.
+
 ### `complete --task <id> [--pipeline <name>]`
 
 Only succeeds once the pipeline has reached its last phase (state file's `Current Phase` is
 the sentinel `DONE`); otherwise it refuses with an error naming the phase still outstanding.
+It also refuses while the task has unticked `- [ ]` items beneath it, and names them.
 Marks the task's checkbox in `.llm/tasks.md` (`- [ ] <id> ...` → `- [x] <id> ...`) and, if
 that id has a structured task record (#60), flips its `status:` field to `done` too — then
 sets the state file's `Status` to `complete`.
@@ -231,11 +298,12 @@ Domain types → Port interfaces → ..." prose. Returns the first task (in file
 isn't `done`/`blocked` and whose every `deps` entry is `done`:
 
 ```json
-{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend"}}
+{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend", "demo": "./scripts/demo/types.sh"}}
 ```
 
-- `{"task": null, "reason": "none-ready"}` when every task is done or every remaining task
-  is blocked on something not yet done.
+- `{"task": null, "reason": "all-done"}` when every task is done: time for `run --release`.
+- `{"task": null, "reason": "none-ready"}` when tasks remain but each is blocked, or waiting on
+  something not yet done.
 - `{"task": null, "reason": "cycle-detected", "cycle": "1.0 -> 1.1 -> 1.0"}` if `deps` forms
   a cycle anywhere in the file — checked across the whole graph before picking a task, not
   just the one that happened to be selected, so a cycle elsewhere can't hide behind an
