@@ -12,6 +12,7 @@ source "${SCRIPT_DIR}/lib/pipeline.sh"
 source "${SCRIPT_DIR}/lib/state.sh"
 
 VALID_REASONS="spec-gap blocked safety-critical-survivor formal-counterexample critical-finding fail"
+PASS_VERDICTS="done clear clean pass"
 
 die() {
   printf '{"error":"%s"}\n' "$1"
@@ -380,6 +381,21 @@ cmd_gate() {
   [ -n "$phase" ] || die "gate: --phase is required"
   [ -n "$verdict" ] || die "gate: --verdict is required"
 
+  # Fail closed: an unknown verdict or half a threshold must never fall
+  # through to ADVANCE.
+  local verdict_lc
+  verdict_lc=$(printf '%s' "$verdict" | tr '[:upper:]' '[:lower:]')
+  case " $PASS_VERDICTS blocked fail " in
+    *" $verdict_lc "*) : ;;
+    *) die "gate: unrecognized --verdict '${verdict}' (expected done, CLEAR, CLEAN, PASS, BLOCKED or FAIL)" ;;
+  esac
+  if [ -n "$actual" ] || [ -n "$target" ]; then
+    local n
+    for n in "$actual" "$target"; do
+      [[ "$n" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "gate: --actual and --target must both be given, as numbers"
+    done
+  fi
+
   for r in "${reasons[@]:-}"; do
     [ -z "$r" ] && continue
     case " $VALID_REASONS " in
@@ -405,6 +421,25 @@ cmd_gate() {
   [ -n "$phase_block" ] || die "unknown phase: ${phase}"
   pausewhen=$(pl_phase_list "$phase_block" pauseWhen)
 
+  # Only a phase `next` could have returned may be gated: the current phase
+  # or one of its parallel siblings, and only until it has gated clean.
+  local current_phase stage
+  current_phase=$(state_get_field "$state_file" "Current Phase")
+  [ "$current_phase" != "DONE" ] || die "gate: pipeline already finished; cannot gate ${phase}"
+  stage="$current_phase $(pl_phase_list "$(pl_phase_block "$block" "$current_phase")" parallelWith | tr '\n' ' ')"
+  case " $stage " in
+    *" $phase "*) : ;;
+    *) die "gate: ${phase} is not the current phase (${current_phase})" ;;
+  esac
+  case " $(state_phases_done_get "$state_file") " in
+    *" $phase "*) die "gate: ${phase} has already passed" ;;
+  esac
+
+  for r in "${reasons[@]:-}"; do
+    [ -z "$r" ] && continue
+    pl_list_contains "$pausewhen" "$r" || die "gate: --reason '${r}' does not apply to ${phase}; use --verdict BLOCKED or FAIL without it"
+  done
+
   local result="ADVANCE" blocking_reason=""
 
   # Threshold check always wins: never ADVANCE on an unmet threshold,
@@ -425,6 +460,14 @@ cmd_gate() {
         break
       fi
     done
+  fi
+
+  # A negative verdict halts even when no --reason came with it.
+  if [ "$result" = "ADVANCE" ]; then
+    case "$verdict_lc" in
+      blocked) result="PAUSE"; blocking_reason="verdict-blocked" ;;
+      fail) result="FAIL"; blocking_reason="verdict-fail" ;;
+    esac
   fi
 
   state_append_existing_work "$state_file" "${phase}: verdict=${verdict} result=${result}$( [ -n "$blocking_reason" ] && printf ' (%s)' "$blocking_reason" )"

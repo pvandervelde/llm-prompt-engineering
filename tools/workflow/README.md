@@ -154,13 +154,19 @@ Applies the deterministic gate logic and returns one of `ADVANCE | PAUSE | FAIL`
 {"result": "ADVANCE", "nextPhase": "GREEN", "onPass": null}
 ```
 
-- `--actual`/`--target`: if given and `actual < target`, the result is always `FAIL` —
-  **regardless of `--verdict`**. A threshold check cannot be talked past by a verdict string.
+- `--verdict` (case-insensitive): `done`, `CLEAR`, `CLEAN`, or `PASS` for success; `BLOCKED`
+  (always at least a `PAUSE`) or `FAIL` (never an `ADVANCE`) otherwise, with or without a
+  `--reason`. Any other value is rejected.
+- `--phase` must be a phase `next` would currently return. Gating a later phase, a phase that
+  has already passed, or a finished pipeline is rejected and leaves the state file unchanged.
+- `--actual`/`--target`: must be given together, as numbers. If `actual < target`, the result
+  is always `FAIL` — **regardless of `--verdict`**. A threshold check cannot be talked past by
+  a verdict string.
 - `--reason`: each value must be one of the fixed set documented in `workflow/README.md`
   (`spec-gap`, `blocked`, `safety-critical-survivor`, `formal-counterexample`,
-  `critical-finding`, `fail`). Any other value is rejected outright. If a reason matches the
-  phase's `pauseWhen` list, the result is `PAUSE` and the reason is recorded under
-  `## Blocking Issues` in the state file.
+  `critical-finding`, `fail`) and listed in the phase's own `pauseWhen`; anything else is
+  rejected outright. A listed reason gives `PAUSE` and is recorded under `## Blocking Issues`
+  in the state file.
 - On `ADVANCE` past a parallel stage (every phase in the group has now gated clean), the
   group's `## Blocking Issues` entries are cleared and `Status` returns to `in-progress`.
 - `onPass` surfaces a declared side effect (currently only `open-pr`) for the conductor to

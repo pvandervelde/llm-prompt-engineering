@@ -166,7 +166,11 @@ Loop:
    --verdict <verdict> [--reason <reason> ...] [--actual <n> --target <n>]`, mapping the
    subagent's findings onto the fixed `pauseWhen` reason vocabulary in
    `tools/workflow/README.md` (e.g. a Critical security finding → `--reason
-   critical-finding`; a mutation score below target → `--actual`/`--target`). Append the
+   critical-finding`; a mutation score below target → `--actual`/`--target`). `<verdict>` is
+   `done`, `CLEAR`, `CLEAN`, or `PASS` when the phase succeeded and `BLOCKED` or `FAIL` when it
+   did not; pass the subagent's negative verdict through even if no `--reason` fits. An
+   `{"error": ...}` response means the call was invalid, not that the gate passed: correct the
+   call, never the verdict. Append the
    subagent's own phase-completion summary to `## Existing Work` yourself — the engine only
    logs the verdict/result, not the narrative.
 4. `result: "ADVANCE"` → loop to step 1. `result: "PAUSE"` or `"FAIL"` → relay the finding

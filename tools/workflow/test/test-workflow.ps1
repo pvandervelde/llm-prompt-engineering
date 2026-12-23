@@ -14,6 +14,9 @@
 
 $ErrorActionPreference = "Stop"
 
+# TEMP is only set on Windows.
+if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
 $WorkflowPs1 = Join-Path $RepoRoot "tools/workflow/workflow.ps1"
 $PipelinesYml = Join-Path $RepoRoot "workflow/pipelines.yml"
@@ -258,7 +261,7 @@ $r = Invoke-Wf $scr7 @("classify", "--task", "t4")
 Assert-Eq "40 classify with conflicting signals is ambiguous (preserved from the old prose)" "ambiguous" (Get-JsonField $r.Output "domain")
 $r = Invoke-Wf $scr7 @("classify", "--path", "docs/spec/infrastructure/network-vpc.md")
 Assert-Eq "41 classify resolves infrastructure via direct --path" "infrastructure" (Get-JsonField $r.Output "domain")
-Remove-Item (Join-Path $scr7 ".tech-decisions.yml")
+Remove-Item -Force (Join-Path $scr7 ".tech-decisions.yml")
 $r = Invoke-Wf $scr7 @("classify", "--task", "t1")
 Assert-Eq "42 classify is ambiguous (not an error) when .tech-decisions.yml is absent" "ambiguous" (Get-JsonField $r.Output "domain")
 
@@ -304,7 +307,7 @@ $r = Invoke-Wf $scr8 @("context", "--module", "auth", "--agent", "security-revie
 Assert-Contains "46 security-reviewer still sees security-tagged assertions for its module" $r.Output "ASSERT-0001"
 $r = Invoke-Wf $scr8 @("context", "--module", "nothing")
 Assert-Eq "47 context returns an empty list for an unmatched module, not an error" '{"module":"nothing","assertions":[]}' $r.Output
-Remove-Item (Join-Path $scr8 "docs/spec/assertions.md")
+Remove-Item -Force (Join-Path $scr8 "docs/spec/assertions.md")
 $r = Invoke-Wf $scr8 @("context", "--module", "auth")
 Assert-Eq "48 context is empty (not an error) when assertions.md doesn't exist" '{"module":"auth","assertions":[]}' $r.Output
 
@@ -386,7 +389,7 @@ domain: backend
 $r = Invoke-Wf $scr9 @("tasks", "next")
 Assert-Eq "52 tasks next detects a dependency cycle instead of silently misordering" "cycle-detected" (Get-JsonField $r.Output "reason")
 
-Remove-Item (Join-Path $scr9 ".llm/tasks.md")
+Remove-Item -Force (Join-Path $scr9 ".llm/tasks.md")
 $r = Invoke-Wf $scr9 @("tasks", "next")
 Assert-Eq "53 tasks next is a clean no-op (not an error) when tasks.md is absent" '{"task":null,"reason":"no-tasks-file"}' $r.Output
 
@@ -451,7 +454,7 @@ Assert-Eq "63 an accepted override reports overridden=true" "true" (Get-JsonFiel
 $r = Invoke-Wf $scr11 @("tier", "--files-changed", "2", "--path", "src/auth/session.rs", "--override", "minimal")
 Assert-Eq "64 override cannot force a risk_paths-triggered elevated tier down" "elevated" (Get-JsonField $r.Output "tier")
 Assert-Contains "65 a rejected override explains the refusal" $r.Output "cannot override down from elevated"
-Remove-Item (Join-Path $scr11 ".tech-decisions.yml")
+Remove-Item -Force (Join-Path $scr11 ".tech-decisions.yml")
 
 $scr12 = Join-Path $env:TEMP "wf-ps-t12-$(Get-Random)"
 New-Scratch $scr12
@@ -508,6 +511,59 @@ $r = Invoke-Wf $scr15 @("init", "--task", "p3", "--pipeline", "software")
 Assert-Eq "73 re-running init on an in-progress task resumes (returns the current phase, not the first)" "GREEN" (Get-JsonField $r.Output "phase")
 $stateContent15 = Get-Content (Join-Path $scr15 ".llm/workflow-state.md") -Raw
 Assert-Contains "74 re-running init does not reset Current Phase in the state file" $stateContent15 "**Current Phase:** GREEN"
+
+Write-Host ""
+Write-Host "Tier 8 - the gate fails closed (verdicts, phase order, malformed input)"
+
+# Drives a fresh scratch repo up to (not past) the named software phase.
+function Step-To([string]$Dir, [string]$Stop) {
+    Invoke-Wf $Dir @("init", "--task", "g1", "--pipeline", "software") | Out-Null
+    foreach ($p in @("SPEC_REVIEW_GATE", "RED", "GREEN", "REFACTOR", "AUDIT", "SECURITY", "DOCUMENT")) {
+        if ($p -eq $Stop) { return }
+        Invoke-Wf $Dir @("gate", "--phase", $p, "--verdict", "done") | Out-Null
+    }
+}
+
+$scr16 = Join-Path $env:TEMP "wf-ps-t16-$(Get-Random)"
+New-Scratch $scr16
+Step-To $scr16 "VERIFY"
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "FAIL")
+Assert-Eq "75 verdict FAIL without a --reason never advances" "FAIL" (Get-JsonField $r.Output "result")
+Assert-Eq "76 verdict FAIL never returns onPass=open-pr" "null" (Get-JsonField $r.Output "onPass")
+Assert-Contains "77 verdict FAIL is recorded under Blocking Issues" (Get-Content (Join-Path $scr16 ".llm/workflow-state.md") -Raw) "**[VERIFY]** verdict-fail"
+$r = Invoke-Wf $scr16 @("next")
+Assert-Contains "78 VERIFY is still pending after verdict FAIL" $r.Output '"phase":"VERIFY"'
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "BLOCKED")
+Assert-Eq "79 verdict BLOCKED without a --reason pauses" "PAUSE" (Get-JsonField $r.Output "result")
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "fail", "--reason", "fail")
+Assert-Eq "80 verdicts are case-insensitive and a pauseWhen reason still pauses" "PAUSE" (Get-JsonField $r.Output "result")
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "looks-good")
+Assert-Eq "81 an unrecognized --verdict is rejected" "1" $r.ExitCode
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "PASS", "--reason", "critical-finding")
+Assert-Eq "82 a reason the phase does not list is rejected, not ignored" "1" $r.ExitCode
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "PASS", "--actual", "10")
+Assert-Eq "83 --actual without --target is rejected, not ignored" "1" $r.ExitCode
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "PASS", "--actual", "unknown", "--target", "80")
+Assert-Eq "84 a non-numeric threshold is rejected" "1" $r.ExitCode
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "PASS")
+Assert-Eq "85 VERIFY still passes once the verdict is PASS" "open-pr" (Get-JsonField $r.Output "onPass")
+$r = Invoke-Wf $scr16 @("gate", "--phase", "VERIFY", "--verdict", "PASS", "--pipeline", "software")
+Assert-Eq "86 gating a finished pipeline is rejected" "1" $r.ExitCode
+
+$scr17 = Join-Path $env:TEMP "wf-ps-t17-$(Get-Random)"
+New-Scratch $scr17
+Step-To $scr17 "RED"
+$r = Invoke-Wf $scr17 @("gate", "--phase", "VERIFY", "--verdict", "PASS")
+Assert-Eq "87 gating a later phase out of order is rejected" "1" $r.ExitCode
+Assert-Contains "88 an out-of-order gate leaves Current Phase alone" (Get-Content (Join-Path $scr17 ".llm/workflow-state.md") -Raw) "**Current Phase:** RED"
+
+$scr18 = Join-Path $env:TEMP "wf-ps-t18-$(Get-Random)"
+New-Scratch $scr18
+Step-To $scr18 "AUDIT"
+$r = Invoke-Wf $scr18 @("gate", "--phase", "SECURITY", "--verdict", "CLEAR")
+Assert-Eq "89 parallel phases may gate in either order" "0" $r.ExitCode
+$r = Invoke-Wf $scr18 @("gate", "--phase", "SECURITY", "--verdict", "FAIL")
+Assert-Eq "90 re-gating a phase that already passed is rejected" "1" $r.ExitCode
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

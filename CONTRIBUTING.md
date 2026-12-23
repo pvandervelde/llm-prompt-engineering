@@ -55,8 +55,9 @@ Thank you for your interest in contributing to this project! This guide will hel
 
 Before submitting changes:
 
-1. If you touched `tools/workflow/` or `tools/ai-bootstrap/`, run their test suites
-   (`tools/workflow/test/`, `tools/ai-bootstrap/test/`)
+1. Run `./tools/check.sh` (Git Bash on Windows). It runs the same checks as CI, prints a
+   pass/fail summary, and writes one log per check to `.llm/check/`. A check whose tool is
+   missing is reported as skipped; CI uses `--strict`, which treats a skip as a failure
 2. Verify any new or changed agent file still mirrors correctly between `agents/` and
    `claude-agents/`
 3. Test any new prompts with your preferred LLM tool

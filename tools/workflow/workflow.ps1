@@ -23,6 +23,7 @@ Import-Module powershell-yaml -ErrorAction Stop
 . (Join-Path $PSScriptRoot "lib/State.ps1")
 
 $ValidReasons = @("spec-gap", "blocked", "safety-critical-survivor", "formal-counterexample", "critical-finding", "fail")
+$PassVerdicts = @("done", "clear", "clean", "pass")
 
 function Fail {
     param([string]$Message)
@@ -353,6 +354,18 @@ function Invoke-Gate {
     if (-not $phaseId) { Fail "gate: --phase is required" }
     if (-not $verdict) { Fail "gate: --verdict is required" }
 
+    # Fail closed: an unknown verdict or half a threshold must never fall
+    # through to ADVANCE.
+    $verdictLc = $verdict.ToLowerInvariant()
+    if (($PassVerdicts + @("blocked", "fail")) -notcontains $verdictLc) {
+        Fail "gate: unrecognized --verdict '$verdict' (expected done, CLEAR, CLEAN, PASS, BLOCKED or FAIL)"
+    }
+    if ("$actual" -ne "" -or "$target" -ne "") {
+        foreach ($n in @("$actual", "$target")) {
+            if ($n -notmatch '^[0-9]+(\.[0-9]+)?$') { Fail "gate: --actual and --target must both be given, as numbers" }
+        }
+    }
+
     foreach ($r in $reasons) {
         if ($ValidReasons -notcontains $r) {
             Fail "gate: unrecognized --reason '$r' (see workflow/README.md for the fixed set)"
@@ -369,6 +382,18 @@ function Invoke-Gate {
     $phase = Get-Phase -PipelineBlock $block -PhaseId $phaseId
     if (-not $phase) { Fail "unknown phase: $phaseId" }
     $pauseWhen = @(Get-PhaseList -Phase $phase -Field "pauseWhen")
+
+    # Only a phase `next` could have returned may be gated: the current phase
+    # or one of its parallel siblings, and only until it has gated clean.
+    $currentPhase = Get-StateField -Path $stateFile -Field "Current Phase"
+    if ($currentPhase -eq "DONE") { Fail "gate: pipeline already finished; cannot gate $phaseId" }
+    $stage = @($currentPhase) + @(Get-PhaseList -Phase (Get-Phase -PipelineBlock $block -PhaseId $currentPhase) -Field "parallelWith")
+    if ($stage -notcontains $phaseId) { Fail "gate: $phaseId is not the current phase ($currentPhase)" }
+    if (@((Get-StatePhasesDone -Path $stateFile) -split ' ') -contains $phaseId) { Fail "gate: $phaseId has already passed" }
+
+    foreach ($r in $reasons) {
+        if ($pauseWhen -notcontains $r) { Fail "gate: --reason '$r' does not apply to $phaseId; use --verdict BLOCKED or FAIL without it" }
+    }
 
     $result = "ADVANCE"
     $blockingReason = ""
@@ -388,6 +413,12 @@ function Invoke-Gate {
                 break
             }
         }
+    }
+
+    # A negative verdict halts even when no --reason came with it.
+    if ($result -eq "ADVANCE") {
+        if ($verdictLc -eq "blocked") { $result = "PAUSE"; $blockingReason = "verdict-blocked" }
+        elseif ($verdictLc -eq "fail") { $result = "FAIL"; $blockingReason = "verdict-fail" }
     }
 
     $workNote = "${phaseId}: verdict=${verdict} result=${result}"
