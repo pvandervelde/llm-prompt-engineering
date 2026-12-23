@@ -2,7 +2,7 @@
 description: Validate implementation quality, spec alignment, and task completeness. Identify gaps, inconsistencies, or coding standard violations and provide traceable feedback.
 name: "Verifier"
 tools: [read, search, edit, web, execute]
-model: Claude Haiku 4.5 (copilot)
+model: Claude Sonnet 5 (copilot)
 tier: templated
 maxTurns: 50
 ---
