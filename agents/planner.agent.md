@@ -76,6 +76,7 @@ Existing Patterns, Concepts Already Implemented, Partial Implementations / Stubs
 - **Task 1 is the walking skeleton**: the real application starts with production-like configuration, handles one trivial request or command through every layer it will need, and stops cleanly. It also sets `run.smoke` in `.tech-decisions.yml` to a command that starts the app, exercises it, stops it, and exits non-zero on any failure, and includes a subtask showing that command fails when the app is broken. If the repo has nothing to run (a library, say), set `run.not_runnable` to the reason instead.
 - **Every slice has a `demo`**: one command that exits 0 only if the slice works in the running system. Point it at a committed script or end-to-end test, not a build or a unit-test run. The `RUN` phase executes it now and again for every later slice, so it must be repeatable, need no manual steps, and stop what it starts.
 - **Shared types and infrastructure code belong to the first slice that needs them.** If work cannot be demonstrated on its own, merge it into that slice.
+- **Put uncertainty first.** Read `docs/spec/assumptions.md`. Attach every external claim and every open decision to the slices that rely on it, and schedule the ones that are still `assumed` as early as their dependencies allow.
 - **Assign every stub.** Replace each `STUB(unassigned)` marker in the source with `STUB(<issue id>)`, naming the issue of the slice that will implement it. Change only the comment. If no slice needs a stub, tell the user it is unused.
 
 **Infrastructure:** split by phase or area.
@@ -111,6 +112,7 @@ explanation on its own line above the block, as below, never inline on the value
 - `issue`: the id in the project's issue tracker, always in double quotes, e.g. `"#123"` or `"PROJ-45"`; `""` until it is known. Several tasks may share one issue
 - `status`: one of `ready` | `blocked` | `in-progress` | `done`
 - `domain`: one of `frontend` | `backend` | `infrastructure`
+- `externalRefs`: ids of the `EXT-NNNN` claims in `docs/spec/assumptions.md` this task relies on, e.g. `["EXT-0001"]`; `[]` if none
 - `demo`: the slice's demonstration command, in double quotes (software tasks only; omit it for infrastructure)
 
 ````
@@ -125,10 +127,12 @@ criticality: domain_logic
 specRefs: ["docs/spec/interfaces/auth-operations.md"]
 status: ready
 domain: backend
+externalRefs: ["EXT-0001"]
 demo: "./scripts/demo/sign-in.sh"
 ```
 
   - Context: spec refs, file locations, dependencies, constraints
+  - Open decisions: from `docs/spec/assumptions.md`, with the constraints a choice must meet (omit if none)
   - Assertions: ASSERT-NNNN, ASSERT-NNNN, ... (stable IDs from docs/spec/assertions.md, not descriptions)
   - [ ] 1.1 Subtask (atomic, one PR)
   - [ ] 1.2 Subtask

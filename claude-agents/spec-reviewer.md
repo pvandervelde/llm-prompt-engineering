@@ -52,6 +52,11 @@ For software tasks, also check that the plan stays runnable:
 - Every stub in the source carries `STUB(<issue id>)` naming the `issue` of a task in `.llm/tasks.md`; none is still `STUB(unassigned)`
 - No committed file refers to a task id: `.llm/tasks.md` isn't in Git, so specs, ADRs and code name the issue
 
+And that nothing uncertain is left unowned:
+
+- Every claim in `docs/spec/assumptions.md` that is still `assumed` is in the `externalRefs` of ≥1 task, and every `externalRefs` entry exists there
+- Every open decision there is named in the Context of a task
+
 ### 4. Vocabulary Discipline
 
 - Every domain term used in assertions, interface specs, and UX copy is defined in `docs/spec/vocabulary.md`
@@ -130,6 +135,7 @@ CLEAR / BLOCKED
 - A software task has no `demo`, or its `demo` does not exercise the running system
 - No task makes the application runnable, and `run` is not already set in `.tech-decisions.yml`
 - A stub has no owning issue
+- An `assumed` external claim or an open decision has no owning task
 
 Otherwise **CLEAR**, even if Major/Minor/Suggestion findings exist — those are handed back for awareness, not as a gate.
 

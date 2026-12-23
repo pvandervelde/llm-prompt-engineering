@@ -210,6 +210,63 @@ function Invoke-StubStep {
     Add-StepResult -Name "stubs" -ExitCode $(if ($problems.Count -gt 0) { 1 } else { 0 })
 }
 
+# ---- external claims -------------------------------------------------------
+
+# Each EXT-* yaml block in docs/spec/assumptions.md, in file order.
+function Get-ClaimRecords {
+    param([string]$Root)
+    $path = Join-Path $Root "docs/spec/assumptions.md"
+    if (-not (Test-Path $path)) { return }
+    $inBlock = $false; $current = $null
+    foreach ($line in (Get-Content $path)) {
+        if ($line -ceq '```yaml') { $inBlock = $true; $current = @{ id = ""; module = ""; claim = ""; status = ""; source = ""; version = ""; checked = "" }; continue }
+        if ($line -ceq '```') {
+            if ($inBlock -and $current.id -cmatch '^EXT-') { $current }
+            $inBlock = $false
+            continue
+        }
+        if ($inBlock -and $line -cmatch '^([a-z]+):\s*(.*)$') {
+            $key = $Matches[1]; $value = $Matches[2].Trim()
+            if ($value -match '^"(.*)"$') { $value = $Matches[1] }
+            $current[$key] = $value
+        }
+    }
+}
+
+$script:ClaimsAssumed = @()
+
+# Checks the record, not the truth of a claim: a verified claim must say where
+# and when it was checked, a contradicted one blocks, and a task may only
+# reference claims that exist. Assumed claims pass but are reported.
+function Invoke-ClaimStep {
+    param([string]$CurrentTask)
+    $records = @(Get-ClaimRecords -Root $script:StepRoot)
+    $refs = @(Get-TaskRecords -Root $script:StepRoot |
+        Where-Object { -not $CurrentTask -or $_.id -eq $CurrentTask } |
+        ForEach-Object { $_.externalRefs -split ',' } | Where-Object { $_ })
+    if ($records.Count -eq 0 -and $refs.Count -eq 0) { return }
+
+    $problems = @(); $ids = @()
+    foreach ($c in $records) {
+        $why = ""
+        if ($ids -ccontains $c.id) { $why = "duplicate id" }
+        elseif (-not $c.module -or -not $c.claim) { $why = "module and claim are required" }
+        elseif ($c.status -ceq "assumed") { $script:ClaimsAssumed += $c.id }
+        elseif ($c.status -ceq "contradicted") { $why = "the source contradicts this claim; correct the spec" }
+        elseif ($c.status -ceq "verified") {
+            if (-not $c.source -or -not $c.version -or $c.checked -notmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') { $why = "verified needs source, version and checked (YYYY-MM-DD)" }
+        }
+        else { $why = "status must be assumed, verified or contradicted" }
+        $ids += $c.id
+        if ($why) { $problems += "$($c.id): $why" }
+    }
+    foreach ($ref in $refs) {
+        if ($ids -cnotcontains $ref) { $problems += "${ref}: referenced by a task but not in docs/spec/assumptions.md" }
+    }
+    Set-Content -Path (Join-Path $script:StepLogDir "external-claims.log") -Value $problems
+    Add-StepResult -Name "external-claims" -ExitCode $(if ($problems.Count -gt 0) { 1 } else { 0 })
+}
+
 # ---- commands --------------------------------------------------------------
 
 # Check names for fast|full. Names become log file names, so anything but a
@@ -334,21 +391,23 @@ function Invoke-Run {
     Start-Steps -Root $root -Kind "run"
     Invoke-CheckSteps -TechFile $techFile -Toolchain (Resolve-Toolchain -Root $root -Path $techFile) -Names $names
     Invoke-StubStep -TechFile $techFile -CurrentTask $task -Release $release
+    Invoke-ClaimStep -CurrentTask $task
     if ($smoke) { Invoke-StepCommand -Name "smoke" -CommandLine $smoke -Limit $limit }
     else { Write-Note "NOTE  smoke not run: $notRunnable" }
     Invoke-DemoSteps -CurrentTask $task -Release $release -Limit $limit -Smoke $smoke
 
     $verdict = if ($script:StepFailed.Count -eq 0) { "PASS" } else { "FAIL" }
     if ($release) {
-        [PSCustomObject]@{ result = $verdict; mode = "release"; steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/run" } | ConvertTo-Json -Compress
+        [PSCustomObject]@{ result = $verdict; mode = "release"; steps = $script:StepTotal; failed = @($script:StepFailed); assumed = @($script:ClaimsAssumed); logs = ".llm/run" } | ConvertTo-Json -Compress
     } else {
         $gate = Invoke-GateCore -ArgList @("--pipeline", $resolved.Name, "--phase", $phaseId, "--verdict", $verdict) -FromEngine
         $summary = "$($script:StepTotal) steps, $($script:StepFailed.Count) failed"
         if ($verdict -ne "PASS") { $summary += " ($($script:StepFailed -join ' '))" }
         if (-not $smoke) { $summary += ", smoke skipped (run.not_runnable)" }
+        if ($script:ClaimsAssumed.Count -gt 0) { $summary += ", unverified claims: $($script:ClaimsAssumed -join ' ')" }
         $summary += ", at $(git -C $root rev-parse --short HEAD 2>$null)"
         Add-StateExistingWork -Path $resolved.StateFile -Line "${phaseId}: $summary; logs in .llm/run"
-        [PSCustomObject]@{ result = $gate.result; nextPhase = $gate.nextPhase; onPass = $gate.onPass; steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/run" } | ConvertTo-Json -Compress
+        [PSCustomObject]@{ result = $gate.result; nextPhase = $gate.nextPhase; onPass = $gate.onPass; steps = $script:StepTotal; failed = @($script:StepFailed); assumed = @($script:ClaimsAssumed); logs = ".llm/run" } | ConvertTo-Json -Compress
     }
     if ($verdict -ne "PASS") { exit 1 }
 }

@@ -151,7 +151,7 @@ load_issues() {
   local current="$1" id status issue open=" "
   ISSUES_KNOWN=" "; ISSUES_FINISHED=" "
   [ -f "$ROOT_DIR/.llm/tasks.md" ] || return 0
-  while IFS=$'\x01' read -r id _ _ _ _ status _ _ issue; do
+  while IFS=$'\x01' read -r id _ _ _ _ status _ _ _ issue; do
     [ -n "$issue" ] || continue
     ISSUES_KNOWN+="$issue "
     [ "$status" = "done" ] || [ "$id" = "$current" ] || open+="$issue "
@@ -204,6 +204,91 @@ step_stubs() {
     fi
   done <<< "$hits"
   step_record stubs "$bad"
+}
+
+# ---- external claims -------------------------------------------------------
+
+# One record per EXT-* yaml block in docs/spec/assumptions.md, joined by \x01:
+# id, module, claim, status, source, version, checked.
+claims_records() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  awk '
+    { sub(/\r$/, "") }
+    /^```yaml$/ { inb = 1; split("", f); next }
+    /^```$/ {
+      if (inb && f["id"] ~ /^EXT-/)
+        printf "%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\n", f["id"], f["module"], f["claim"], f["status"], f["source"], f["version"], f["checked"]
+      inb = 0; next
+    }
+    inb && /^[a-z]+: */ {
+      k = $0; sub(/:.*/, "", k); v = $0; sub(/^[a-z]+: */, "", v); sub(/[ \t]+$/, "", v)
+      if (v ~ /^".*"$/) v = substr(v, 2, length(v) - 2)
+      f[k] = v
+    }
+  ' "$file"
+}
+
+# Claims for one module as comma-separated JSON objects, for `context`.
+claims_json() {
+  local file="$1" want="$2" out="" id module claim status source version checked
+  while IFS=$'\x01' read -r id module claim status source version checked; do
+    [ -n "$id" ] && [ "$module" = "$want" ] || continue
+    out+="${out:+,}$(printf '{"id":"%s","claim":"%s","status":"%s","source":"%s","version":"%s","checked":"%s"}' \
+      "$(json_escape "$id")" "$(json_escape "$claim")" "$(json_escape "$status")" "$(json_escape "$source")" "$(json_escape "$version")" "$(json_escape "$checked")")"
+  done < <(claims_records "$file")
+  printf '%s' "$out"
+}
+
+CLAIMS_ASSUMED=()
+
+# step_claims <current task or empty>
+# Checks the record, not the truth of a claim: a verified claim must say where
+# and when it was checked, a contradicted one blocks, and a task may only
+# reference claims that exist. Assumed claims pass but are reported.
+step_claims() {
+  local current="$1" file="$ROOT_DIR/docs/spec/assumptions.md" log="$STEP_LOG_DIR/external-claims.log"
+  local records refs="" ids=" " bad=0 id module claim status source version checked why ref
+  records=$(claims_records "$file")
+  if [ -f "$ROOT_DIR/.llm/tasks.md" ]; then
+    while IFS=$'\x01' read -r id _ _ _ _ _ _ _ ref _; do
+      [ -n "$id" ] || continue
+      [ -n "$current" ] && [ "$id" != "$current" ] || refs+="$(split_list "$ref")"$'\n'
+    done < <(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  fi
+  [ -n "$records" ] || [ -n "${refs//$'\n'/}" ] || return 0
+
+  : > "$log"
+  while IFS=$'\x01' read -r id module claim status source version checked; do
+    [ -n "$id" ] || continue
+    why=""
+    if [[ "$ids" == *" $id "* ]]; then why="duplicate id"
+    elif [ -z "$module" ] || [ -z "$claim" ]; then why="module and claim are required"
+    else
+      case "$status" in
+        assumed) CLAIMS_ASSUMED+=("$id") ;;
+        contradicted) why="the source contradicts this claim; correct the spec" ;;
+        verified)
+          if [ -z "$source" ] || [ -z "$version" ] || ! [[ "$checked" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            why="verified needs source, version and checked (YYYY-MM-DD)"
+          fi ;;
+        *) why="status must be assumed, verified or contradicted" ;;
+      esac
+    fi
+    ids+="$id "
+    [ -z "$why" ] || { bad=1; printf '%s: %s\n' "$id" "$why" >> "$log"; }
+  done <<< "$records"
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    [[ "$ids" == *" $ref "* ]] || { bad=1; printf '%s: referenced by a task but not in docs/spec/assumptions.md\n' "$ref" >> "$log"; }
+  done <<< "$refs"
+  step_record external-claims "$bad"
+}
+
+assumed_json() {
+  local out="" n
+  for n in ${CLAIMS_ASSUMED[@]+"${CLAIMS_ASSUMED[@]}"}; do out+="${out:+,}\"$(json_escape "$n")\""; done
+  printf '[%s]' "$out"
 }
 
 # ---- commands --------------------------------------------------------------
@@ -352,6 +437,7 @@ cmd_run() {
   steps_begin "$root" run
   run_checks "$file" "$(resolve_toolchain "$root" "$file")" "$names"
   step_stubs "$file" "$task" "$release"
+  step_claims "$task"
   if [ -n "$smoke" ]; then
     step_command smoke "$smoke" "$limit"
   else
@@ -362,17 +448,18 @@ cmd_run() {
   local verdict="PASS"
   [ "${#STEP_FAILED[@]}" -eq 0 ] || verdict="FAIL"
   if [ "$release" -eq 1 ]; then
-    printf '{"result":"%s","mode":"release","steps":%s,"failed":%s,"logs":".llm/run"}\n' \
-      "$verdict" "$STEP_TOTAL" "$(failed_json)"
+    printf '{"result":"%s","mode":"release","steps":%s,"failed":%s,"assumed":%s,"logs":".llm/run"}\n' \
+      "$verdict" "$STEP_TOTAL" "$(failed_json)" "$(assumed_json)"
   else
     ENGINE_GATE=1
     gate_json=$(cmd_gate --pipeline "$name" --phase "$current_phase" --verdict "$verdict")
     local summary="${STEP_TOTAL} steps, ${#STEP_FAILED[@]} failed"
     [ "$verdict" = "PASS" ] || summary+=" (${STEP_FAILED[*]})"
     [ -n "$smoke" ] || summary+=", smoke skipped (run.not_runnable)"
+    [ "${#CLAIMS_ASSUMED[@]}" -eq 0 ] || summary+=", unverified claims: ${CLAIMS_ASSUMED[*]}"
     summary+=", at $(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unborn)"
     state_append_existing_work "$state_file" "${current_phase}: ${summary}; logs in .llm/run"
-    printf '%s,"steps":%s,"failed":%s,"logs":".llm/run"}\n' "${gate_json%\}}" "$STEP_TOTAL" "$(failed_json)"
+    printf '%s,"steps":%s,"failed":%s,"assumed":%s,"logs":".llm/run"}\n' "${gate_json%\}}" "$STEP_TOTAL" "$(failed_json)" "$(assumed_json)"
   fi
   [ "$verdict" = "PASS" ]
 }
