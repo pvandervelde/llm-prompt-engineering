@@ -53,6 +53,7 @@ start shell-scripts check_shell_scripts
 if [ "$WINDOWS" -eq 0 ]; then
   start workflow-bash bash tools/workflow/test/test-workflow.sh
   start install-bash bash tools/ai-bootstrap/test/test-install.sh
+  start bootstrap-bash bash tools/ai-bootstrap/test/test-bootstrap.sh
 else
   echo "NOTE  the bash suites run on Linux/macOS only"
 fi
@@ -61,12 +62,15 @@ if command -v pwsh >/dev/null 2>&1; then
   start install-pwsh pwsh -NoProfile -File tools/ai-bootstrap/test/test-install.ps1
   if pwsh -NoProfile -Command 'if (-not (Get-Module -ListAvailable powershell-yaml)) { exit 1 }' >/dev/null 2>&1; then
     start workflow-pwsh pwsh -NoProfile -File tools/workflow/test/test-workflow.ps1
+    start bootstrap-pwsh pwsh -NoProfile -File tools/ai-bootstrap/test/test-bootstrap.ps1
   else
     skip workflow-pwsh "run: Install-Module powershell-yaml -Scope CurrentUser"
+    skip bootstrap-pwsh "needs powershell-yaml too"
   fi
 else
   skip install-pwsh "pwsh not installed"
   skip workflow-pwsh "pwsh not installed"
+  skip bootstrap-pwsh "pwsh not installed"
 fi
 
 if command -v node >/dev/null 2>&1; then

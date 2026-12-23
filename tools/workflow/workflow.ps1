@@ -22,6 +22,7 @@ Import-Module powershell-yaml -ErrorAction Stop
 
 . (Join-Path $PSScriptRoot "lib/State.ps1")
 . (Join-Path $PSScriptRoot "lib/Run.ps1")
+. (Join-Path $PSScriptRoot "lib/Doctor.ps1")
 
 $ValidReasons = @("spec-gap", "blocked", "safety-critical-survivor", "formal-counterexample", "critical-finding", "fail")
 $PassVerdicts = @("done", "clear", "clean", "pass")
@@ -876,6 +877,7 @@ try {
         "gate" { Invoke-Gate -ArgList $Rest }
         "check" { Invoke-Check -ArgList $Rest }
         "run" { Invoke-Run -ArgList $Rest }
+        "doctor" { Invoke-Doctor -ArgList $Rest }
         "complete" { Invoke-Complete -ArgList $Rest }
         "classify" { Invoke-Classify -ArgList $Rest }
         "context" { Invoke-Context -ArgList $Rest }
