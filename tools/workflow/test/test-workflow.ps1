@@ -331,14 +331,14 @@ $r = Invoke-Wf $scr8 @("context", "--module", "orders")
 Assert-Contains "44 context scopes strictly to the requested module" $r.Output "ASSERT-0002"
 if ($r.Output.Contains("ASSERT-0001")) { Fail "44b context must not leak other modules' assertions" "found ASSERT-0001 in orders query" } else { Pass "44b context must not leak other modules' assertions" }
 $r = Invoke-Wf $scr8 @("context", "--module", "orders", "--agent", "security-reviewer")
-Assert-Eq "45 context filters to security-tagged only for security-reviewer" '{"module":"orders","assertions":[]}' $r.Output
+Assert-Eq "45 context filters to security-tagged only for security-reviewer" '{"module":"orders","assertions":[],"external":[]}' $r.Output
 $r = Invoke-Wf $scr8 @("context", "--module", "auth", "--agent", "security-reviewer")
 Assert-Contains "46 security-reviewer still sees security-tagged assertions for its module" $r.Output "ASSERT-0001"
 $r = Invoke-Wf $scr8 @("context", "--module", "nothing")
-Assert-Eq "47 context returns an empty list for an unmatched module, not an error" '{"module":"nothing","assertions":[]}' $r.Output
+Assert-Eq "47 context returns an empty list for an unmatched module, not an error" '{"module":"nothing","assertions":[],"external":[]}' $r.Output
 Remove-Item -Force (Join-Path $scr8 "docs/spec/assertions.md")
 $r = Invoke-Wf $scr8 @("context", "--module", "auth")
-Assert-Eq "48 context is empty (not an error) when assertions.md doesn't exist" '{"module":"auth","assertions":[]}' $r.Output
+Assert-Eq "48 context is empty (not an error) when assertions.md doesn't exist" '{"module":"auth","assertions":[],"external":[]}' $r.Output
 
 Write-Host ""
 Write-Host "Tier 5 - tasks next"
@@ -731,6 +731,69 @@ $scr25 = Join-Path $env:TEMP "wf-ps-t25-$(Get-Random)"
 New-Scratch $scr25
 $r = Invoke-Wf $scr25 @("next")
 Assert-Contains "121 an error raised inside a captured call still reaches stdout" $r.Output "no active task"
+
+Write-Host ""
+Write-Host "Tier 10 - external claims"
+
+function Set-ClaimFile([string]$Dir, [string]$Status, [string[]]$Extra = @()) {
+    @('### EXT-0001', '', '```yaml', 'id: EXT-0001', 'module: poller', 'claim: "Newest first unless order=asc is sent"', "status: $Status") + $Extra + '```' |
+        Set-Content "$Dir/docs/spec/assumptions.md"
+}
+$sourced = @('source: https://example.com/docs', 'version: 2022-11-28', 'checked: 2026-01-15')
+
+$scr26 = Join-Path $env:TEMP "wf-ps-t26-$(Get-Random)"
+New-Scratch $scr26
+Set-ClaimFile $scr26 "verified" $sourced
+$r = Invoke-Wf $scr26 @("context", "--module", "poller")
+Assert-Contains "122 context returns the module's external claims" $r.Output '"external":[{"id":"EXT-0001","claim":"Newest first unless order=asc is sent","status":"verified","source":"https://example.com/docs","version":"2022-11-28","checked":"2026-01-15"}]'
+$r = Invoke-Wf $scr26 @("context", "--module", "other")
+Assert-Contains "123 context leaves out other modules' claims" $r.Output '"external":[]'
+Step-ToRun $scr26 "s1"
+Set-TaskFile $scr26 "ready" "git --version" "git --version"
+$lines = @(Get-Content "$scr26/.llm/tasks.md")
+$at = [array]::IndexOf($lines, 'demo: "git --version"')
+$lines[$at] = 'demo: "git --version"' + "`n" + 'externalRefs: ["EXT-0001", "EXT-0002"]'
+$lines | Set-Content "$scr26/.llm/tasks.md"
+$r = Invoke-Wf $scr26 @("run")
+Assert-Contains "124 a task that references a missing claim fails RUN" $r.Output '"failed":["external-claims"]'
+Assert-Contains "125 the log names the missing claim" (Get-Content "$scr26/.llm/run/external-claims.log" -Raw) "EXT-0002: referenced by a task"
+Edit-File "$scr26/.llm/tasks.md" ', "EXT-0002"' ''
+Set-ClaimFile $scr26 "verified"
+$r = Invoke-Wf $scr26 @("run")
+Assert-Contains "126 verified without a source fails RUN" $r.Output '"failed":["external-claims"]'
+Set-ClaimFile $scr26 "contradicted" $sourced
+$r = Invoke-Wf $scr26 @("run")
+Assert-Contains "127 a contradicted claim fails RUN" $r.Output '"failed":["external-claims"]'
+Set-ClaimFile $scr26 "probably" $sourced
+$r = Invoke-Wf $scr26 @("run")
+Assert-Contains "128 an unknown status fails RUN" $r.Output '"failed":["external-claims"]'
+Set-ClaimFile $scr26 "assumed"
+$r = Invoke-Wf $scr26 @("run")
+Assert-Eq "129 an assumed claim does not fail RUN" "0 ADVANCE" (Get-Fields $r @("result"))
+Assert-Contains "130 but it is reported" $r.Output '"assumed":["EXT-0001"]'
+Assert-Contains "131 and recorded in the state file" (Get-Content "$scr26/.llm/workflow-state.md" -Raw) "unverified claims: EXT-0001"
+
+function New-OldReview([string]$Dir, [string]$Task) {
+    Invoke-Wf $Dir @("init", "--task", $Task, "--pipeline", "software") | Out-Null
+    $report = "$Dir/.llm/spec-review/2020-01-01-x.md"
+    '## Verdict', 'CLEAR' | Set-Content $report
+    (Get-Item $report).LastWriteTime = [datetime]"2020-01-01"
+}
+function Save-Docs([string]$Dir) { git -C $Dir add docs; git -C $Dir commit -qm docs }
+$scr27 = Join-Path $env:TEMP "wf-ps-t27-$(Get-Random)"
+New-Scratch $scr27
+New-OldReview $scr27 "f1"
+Set-ClaimFile $scr27 "assumed"
+Save-Docs $scr27
+$r = Invoke-Wf $scr27 @("next")
+Assert-Contains "132 recording a claim does not make the spec review stale" $r.Output '"phase":"RED"'
+$scr28 = Join-Path $env:TEMP "wf-ps-t28-$(Get-Random)"
+New-Scratch $scr28
+New-OldReview $scr28 "f2"
+"x" | Set-Content "$scr28/docs/spec/architecture.md"
+Save-Docs $scr28
+$r = Invoke-Wf $scr28 @("next")
+Assert-Contains "133 any other spec change still does" $r.Output '"phase":"SPEC_REVIEW_GATE"'
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

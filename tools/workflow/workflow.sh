@@ -202,7 +202,8 @@ cmd_init() {
 
 # Checks the SPEC_REVIEW_GATE skip condition: a report exists whose verdict
 # equals the required value and whose mtime is not older than the latest
-# commit touching the watched path.
+# commit touching the watched path. Claim checks are recorded in assumptions.md
+# during a task, so that file alone does not make the review stale.
 spec_review_fresh() {
   local root="$1" required_verdict="$2" watch_path="$3"
   local report report_mtime spec_commit_epoch verdict
@@ -211,7 +212,7 @@ spec_review_fresh() {
   verdict=$({ grep -A1 -m1 '^## Verdict' "$report" 2>/dev/null || true; } | tail -n1 | tr -d '[:space:]')
   [ "$verdict" = "$required_verdict" ] || return 1
   report_mtime=$(stat -c %Y "$report" 2>/dev/null || stat -f %m "$report" 2>/dev/null || echo 0)
-  spec_commit_epoch=$(cd "$root" && git log -1 --format=%ct -- "$watch_path" 2>/dev/null)
+  spec_commit_epoch=$(cd "$root" && git log -1 --format=%ct -- "$watch_path" ':(top,exclude)docs/spec/assumptions.md' 2>/dev/null)
   spec_commit_epoch="${spec_commit_epoch:-0}"
   [ "$report_mtime" -ge "$spec_commit_epoch" ]
 }
@@ -800,28 +801,25 @@ cmd_context() {
     require_security="1"
   fi
 
-  if [ ! -f "$assertions_file" ]; then
-    printf '{"module":"%s","assertions":[]}\n' "$(json_escape "$module")"
-    return 0
-  fi
-
-  local items
-  items=$(assertions_json "$assertions_file" "$module" "$require_security")
-  printf '{"module":"%s","assertions":[%s]}\n' "$(json_escape "$module")" "$items"
+  local items=""
+  [ ! -f "$assertions_file" ] || items=$(assertions_json "$assertions_file" "$module" "$require_security")
+  printf '{"module":"%s","assertions":[%s],"external":[%s]}\n' "$(json_escape "$module")" "$items" \
+    "$(claims_json "${root}/docs/spec/assumptions.md" "$module")"
 }
 
 # Extracts each ```yaml task block from .llm/tasks.md as one record, fields
 # joined with \x01 (not tab -- bash `read`'s IFS-whitespace collapsing drops
 # empty fields on tab, same bug class fixed in assertions_json; \x01 isn't
 # IFS-whitespace so it never collapses). One record per line:
-# id\x01title\x01deps\x01criticality\x01specRefs\x01status\x01domain\x01demo\x01issue
+# id\x01title\x01deps\x01criticality\x01specRefs\x01status\x01domain\x01demo\x01externalRefs\x01issue
 tasks_records() {
   local file="$1"
   awk '
-    function emit() { if (id != "") printf "%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\n", id, title, deps, criticality, specrefs, status, domain, demo, issue }
-    /^```yaml$/ { inb=1; id=""; title=""; deps=""; criticality=""; specrefs=""; status=""; domain=""; demo=""; issue=""; next }
+    function emit() { if (id != "") printf "%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\n", id, title, deps, criticality, specrefs, status, domain, demo, extrefs, issue }
+    /^```yaml$/ { inb=1; id=""; title=""; deps=""; criticality=""; specrefs=""; status=""; domain=""; demo=""; extrefs=""; issue=""; next }
     /^```$/ { if (inb) { inb=0; emit() }; next }
     inb && /^id: */ { sub(/^id: */, ""); gsub(/^"|"$/, ""); id=$0 }
+    inb && /^externalRefs: */ { sub(/^externalRefs: */, ""); extrefs=$0 }
     inb && /^demo: */ { sub(/^demo: */, ""); demo=$0 }
     inb && /^issue: */ { sub(/^issue: */, ""); gsub(/^["\047]|["\047]$/, ""); issue=($0 == "null" || $0 == "~" ? "" : $0) }
     inb && /^title: */ { sub(/^title: */, ""); gsub(/^"|"$/, ""); title=$0 }
@@ -868,10 +866,10 @@ cmd_tasks_next() {
     return 0
   fi
 
-  declare -A deps_of status_of title_of criticality_of specrefs_of domain_of demo_of issue_of
-  local ids=() id title deps criticality specrefs status domain demo issue
+  declare -A deps_of status_of title_of criticality_of specrefs_of domain_of demo_of extrefs_of issue_of
+  local ids=() id title deps criticality specrefs status domain demo extrefs issue
 
-  while IFS=$'\x01' read -r id title deps criticality specrefs status domain demo issue; do
+  while IFS=$'\x01' read -r id title deps criticality specrefs status domain demo extrefs issue; do
     [ -z "$id" ] && continue
     ids+=("$id")
     deps_of["$id"]=$(strip_inline_list "$deps")
@@ -881,6 +879,7 @@ cmd_tasks_next() {
     specrefs_of["$id"]=$(strip_inline_list "$specrefs")
     domain_of["$id"]="$domain"
     demo_of["$id"]=$(yaml_scalar "$demo")
+    extrefs_of["$id"]=$(strip_inline_list "$extrefs")
     issue_of["$id"]="$issue"
   done <<< "$records"
 
@@ -927,10 +926,10 @@ cmd_tasks_next() {
       done
     fi
     if [ "$all_deps_done" -eq 1 ]; then
-      printf '{"task":{"id":"%s","title":"%s","deps":"%s","criticality":"%s","specRefs":"%s","status":"%s","domain":"%s","demo":"%s","issue":"%s"}}\n' \
+      printf '{"task":{"id":"%s","title":"%s","deps":"%s","criticality":"%s","specRefs":"%s","status":"%s","domain":"%s","demo":"%s","externalRefs":"%s","issue":"%s"}}\n' \
         "$(json_escape "$id")" "$(json_escape "${title_of[$id]}")" "$(json_escape "${deps_of[$id]}")" \
         "$(json_escape "${criticality_of[$id]}")" "$(json_escape "${specrefs_of[$id]}")" \
-        "$(json_escape "${status_of[$id]}")" "$(json_escape "${domain_of[$id]}")" "$(json_escape "${demo_of[$id]}")" "$(json_escape "${issue_of[$id]}")"
+        "$(json_escape "${status_of[$id]}")" "$(json_escape "${domain_of[$id]}")" "$(json_escape "${demo_of[$id]}")" "$(json_escape "${extrefs_of[$id]}")" "$(json_escape "${issue_of[$id]}")"
       return 0
     fi
   done

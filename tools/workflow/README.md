@@ -225,12 +225,13 @@ Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any pha
 
 1. every check in `checks.full`, plus the stub scan, which also rejects stubs owned by the
    current task
-2. `run.smoke`, which must start the application with production-like configuration, exercise
+2. the external-claims check, if there are any claims (see [External claims](#external-claims))
+3. `run.smoke`, which must start the application with production-like configuration, exercise
    it, stop it, and exit non-zero on any failure
-3. the `demo:` command of every finished task in `.llm/tasks.md`, and of the current one
+4. the `demo:` command of every finished task in `.llm/tasks.md`, and of the current one
 
 ```json
-{"result": "ADVANCE", "nextPhase": "VERIFY", "onPass": null, "steps": 8, "failed": [], "logs": ".llm/run"}
+{"result": "ADVANCE", "nextPhase": "VERIFY", "onPass": null, "steps": 9, "failed": [], "assumed": ["EXT-0002"], "logs": ".llm/run"}
 ```
 
 - Any failure gives `FAIL` and exit `1`, and leaves `RUN` as the current phase.
@@ -283,7 +284,7 @@ lead.md's "extract only the assertions that reference the module(s) this task to
 tag each as `[security]` if..." step. Returns:
 
 ```json
-{"module": "auth", "assertions": [{"id": "ASSERT-0001", "module": "auth", "tags": "[security]", "given": "...", "when": "...", "then": "...", "and": "", "requirementRef": "REQ-0001"}]}
+{"module": "auth", "assertions": [{"id": "ASSERT-0001", "module": "auth", "tags": "[security]", "given": "...", "when": "...", "then": "...", "and": "", "requirementRef": "REQ-0001"}], "external": []}
 ```
 
 - `--module` (required): exact match against each assertion's `module:` field.
@@ -292,8 +293,10 @@ tag each as `[security]` if..." step. Returns:
 - `--task` is accepted for logging/audit purposes only; module resolution is always via
   `--module`, not derived from the task. Structured task records (#60) carry `domain`, not
   a module name matching `assertions.md`'s `module:` field, so this still isn't automatic.
-- Returns `{"module": "...", "assertions": []}` — never an error — when the file doesn't
-  exist, or nothing matches `--module`.
+- `external` lists the module's external claims (see [External claims](#external-claims)),
+  each with `id`, `claim`, `status`, `source`, `version` and `checked`.
+- Both lists are empty, never an error, when their file doesn't exist or nothing matches
+  `--module`.
 
 ### `tasks next`
 
@@ -303,7 +306,7 @@ Domain types → Port interfaces → ..." prose. Returns the first task (in file
 isn't `done`/`blocked` and whose every `deps` entry is `done`:
 
 ```json
-{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend", "demo": "./scripts/demo/types.sh", "issue": "#123"}}
+{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend", "demo": "./scripts/demo/sign-in.sh", "externalRefs": "EXT-0001", "issue": "#123"}}
 ```
 
 - `{"task": null, "reason": "all-done"}` when every task is done: time for `run --release`.
@@ -352,6 +355,50 @@ weighted composite) and records it on the active pipeline's state file for every
   sequence regardless of tier; it's the *next* `next` call that marks a `skipOnTier`-listed
   phase done without dispatching its agent, before returning what's still pending. Run
   `tier` any time before the phase it should affect is first requested via `next`.
+
+## External claims
+
+The spec says what we want. It is not evidence of how an API, library or cloud service behaves,
+so anything the design relies on there is recorded as a claim in `docs/spec/assumptions.md`,
+under `## External Claims`:
+
+````markdown
+### EXT-0001: Audit log order
+
+```yaml
+id: EXT-0001
+module: audit-poller
+claim: "Entries come back newest first unless order=asc is sent"
+status: verified
+source: https://example.com/docs/audit-log#order
+version: "v3"
+checked: 2026-01-15
+evidence: tests/fixtures/audit-log-page1.json
+```
+````
+
+| Field | Meaning |
+|---|---|
+| `id` | `EXT-NNNN`, never reused |
+| `module` | same name as in `responsibilities.md`; `context --module` filters on it |
+| `claim` | one checkable statement, on one line |
+| `status` | `assumed` (nobody has checked), `verified`, or `contradicted` (the source says otherwise, so the spec needs correcting) |
+| `source`, `version`, `checked` | where it was read, for which version, and when (`YYYY-MM-DD`). Required for `verified` |
+| `evidence` | optional: a recorded response or test that shows it |
+
+As with task records, never put a comment on a field's own line. A task names the claims it
+relies on: `externalRefs: ["EXT-0001"]`.
+
+`run` fails on a `contradicted` claim, an incomplete `verified` one, an unknown status, a
+duplicate id, or a task that references a claim that doesn't exist. `assumed` claims don't fail:
+they are returned in `assumed` and noted in the state file, and the Conductor lists them in the
+PR for a human to judge.
+
+The engine checks that the record is complete, **not that the claim is true**. That is the job
+of the Tester, the Coder and the Verifier, who each read the source themselves.
+
+A commit that only touches `assumptions.md` doesn't make the spec review stale, because claims
+are updated while a task is running.
 
 ## State file
 
