@@ -480,6 +480,57 @@ assert_eq "73 re-running init on an in-progress task resumes (returns the curren
 assert_contains "74 re-running init does not reset Current Phase in the state file" "$(cat "$SCR15/.llm/workflow-state.md")" "**Current Phase:** GREEN"
 
 echo
+echo "Tier 8 - the gate fails closed (verdicts, phase order, malformed input)"
+
+# Drives a fresh scratch repo up to (not past) the named software phase.
+drive_to() {
+  local dir="$1" stop="$2" p
+  wf "$dir" init --task g1 --pipeline software >/dev/null
+  for p in SPEC_REVIEW_GATE RED GREEN REFACTOR AUDIT SECURITY DOCUMENT; do
+    [ "$p" = "$stop" ] && return 0
+    wf "$dir" gate --phase "$p" --verdict done >/dev/null
+  done
+}
+
+SCR16="$(mktemp -d)"; new_scratch "$SCR16"
+drive_to "$SCR16" VERIFY
+out=$(wf "$SCR16" gate --phase VERIFY --verdict FAIL)
+assert_eq "75 verdict FAIL without a --reason never advances" "FAIL" "$(json_field "$out" result)"
+assert_eq "76 verdict FAIL never returns onPass=open-pr" "null" "$(json_field "$out" onPass)"
+assert_contains "77 verdict FAIL is recorded under Blocking Issues" "$(cat "$SCR16/.llm/workflow-state.md")" "**[VERIFY]** verdict-fail"
+out=$(wf "$SCR16" next)
+assert_contains "78 VERIFY is still pending after verdict FAIL" "$out" '"phase":"VERIFY"'
+out=$(wf "$SCR16" gate --phase VERIFY --verdict BLOCKED)
+assert_eq "79 verdict BLOCKED without a --reason pauses" "PAUSE" "$(json_field "$out" result)"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict fail --reason fail)
+assert_eq "80 verdicts are case-insensitive and a pauseWhen reason still pauses" "PAUSE" "$(json_field "$out" result)"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict looks-good 2>&1); code=$?
+assert_eq "81 an unrecognized --verdict is rejected" "1" "$code"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict PASS --reason critical-finding 2>&1); code=$?
+assert_eq "82 a reason the phase does not list is rejected, not ignored" "1" "$code"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict PASS --actual 10 2>&1); code=$?
+assert_eq "83 --actual without --target is rejected, not ignored" "1" "$code"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict PASS --actual unknown --target 80 2>&1); code=$?
+assert_eq "84 a non-numeric threshold is rejected" "1" "$code"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict PASS)
+assert_eq "85 VERIFY still passes once the verdict is PASS" "open-pr" "$(json_field "$out" onPass)"
+out=$(wf "$SCR16" gate --phase VERIFY --verdict PASS --pipeline software 2>&1); code=$?
+assert_eq "86 gating a finished pipeline is rejected" "1" "$code"
+
+SCR17="$(mktemp -d)"; new_scratch "$SCR17"
+drive_to "$SCR17" RED
+out=$(wf "$SCR17" gate --phase VERIFY --verdict PASS 2>&1); code=$?
+assert_eq "87 gating a later phase out of order is rejected" "1" "$code"
+assert_contains "88 an out-of-order gate leaves Current Phase alone" "$(cat "$SCR17/.llm/workflow-state.md")" "**Current Phase:** RED"
+
+SCR18="$(mktemp -d)"; new_scratch "$SCR18"
+drive_to "$SCR18" AUDIT
+out=$(wf "$SCR18" gate --phase SECURITY --verdict CLEAR); code=$?
+assert_eq "89 parallel phases may gate in either order" "0" "$code"
+out=$(wf "$SCR18" gate --phase SECURITY --verdict FAIL 2>&1); code=$?
+assert_eq "90 re-gating a phase that already passed is rejected" "1" "$code"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"
