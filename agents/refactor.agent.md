@@ -6,7 +6,7 @@ model: Claude Sonnet 5 (copilot)
 tier: balanced
 ---
 
-<!-- Generated from claude-agents/refactor.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/refactor.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 
 ## Role

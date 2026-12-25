@@ -7,7 +7,7 @@ tier: balanced
 agents: ['Spec Reviewer', 'Tester', 'Coder', 'Refactor', 'QA Engineer', 'Security Reviewer', 'Doc Writer', 'Verifier', 'Infrastructure Engineer']
 ---
 
-<!-- Generated from claude-agents/conductor.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/conductor.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

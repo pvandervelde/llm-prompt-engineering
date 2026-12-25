@@ -10,7 +10,7 @@ handoffs:
     prompt: "Documentation draft is complete (DRAFT mode). Please break the interface specifications and module contracts into a sequenced, reviewable implementation task list."
 ---
 
-<!-- Generated from claude-agents/docwriter.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/docwriter.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

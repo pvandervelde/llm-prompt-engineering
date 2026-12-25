@@ -22,7 +22,7 @@ handoffs:
     prompt: "Interface design is complete. Please generate adversarial tests against the interface specifications and behavioral assertions."
 ---
 
-<!-- Generated from claude-agents/interface-designer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/interface-designer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

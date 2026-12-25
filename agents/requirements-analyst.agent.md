@@ -13,7 +13,7 @@ handoffs:
     prompt: "Requirements are complete. Please translate docs/spec/requirements.md into a system architecture with clear boundaries, responsibilities, and design decisions."
 ---
 
-<!-- Generated from claude-agents/requirements-analyst.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/requirements-analyst.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

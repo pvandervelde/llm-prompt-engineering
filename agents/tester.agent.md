@@ -13,7 +13,7 @@ handoffs:
     prompt: "Implementation is complete and tests are passing. Please run the post-implementation audit — mutation testing, fuzz campaigns, and formal verification as appropriate to the module criticality."
 ---
 
-<!-- Generated from claude-agents/tester.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/tester.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

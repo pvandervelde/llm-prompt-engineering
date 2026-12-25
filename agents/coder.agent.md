@@ -16,7 +16,7 @@ handoffs:
     prompt: "Implementation is complete. Please perform a security review of the code, checking for hardcoded secrets, proper secret management, and adherence to security standards."
 ---
 
-<!-- Generated from claude-agents/coder.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/coder.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## ATOMIC TDD EXECUTION — ONE TASK AT A TIME
 

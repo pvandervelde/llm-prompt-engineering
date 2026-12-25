@@ -13,7 +13,7 @@ handoffs:
     prompt: "Implementation is complete. Please perform a security review of the infrastructure, checking for hardcoded secrets, proper secret management, and adherence to security standards."
 ---
 
-<!-- Generated from claude-agents/infra-engineer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/infra-engineer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

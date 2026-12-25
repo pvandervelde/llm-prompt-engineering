@@ -13,7 +13,7 @@ handoffs:
     prompt: "Infrastructure module designs are complete. Please implement the next pending Terraform module task."
 ---
 
-<!-- Generated from claude-agents/infra-designer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/infra-designer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

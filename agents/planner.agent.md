@@ -16,7 +16,7 @@ handoffs:
     prompt: "The task list is ready. Please implement the next pending infrastructure task."
 ---
 
-<!-- Generated from claude-agents/planner.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/planner.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

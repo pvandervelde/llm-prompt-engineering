@@ -7,7 +7,7 @@ tier: templated
 maxTurns: 50
 ---
 
-<!-- Generated from claude-agents/security-reviewer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/security-reviewer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 
