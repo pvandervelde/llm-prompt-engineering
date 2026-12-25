@@ -3,7 +3,7 @@
 # CI (.github/workflows/ci.yml) calls this same script, so a local pass and a
 # CI pass mean the same thing. Dev-only: never distributed to other repos.
 #
-# Usage: ./tools/check.sh [--strict]
+# Usage: ./scripts/check.sh [--strict]
 #   --strict  a check skipped because its tool is missing counts as a failure
 #
 # Logs: .llm/check/<check>.log   Exit code: 0 only if nothing failed.
@@ -50,7 +50,7 @@ check_shell_scripts() {
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
 
 start shell-scripts check_shell_scripts
-start copilot-agents ./tools/sync-copilot-agents.sh --check
+start copilot-agents ./scripts/sync-copilot-agents.sh --check
 start hooks bash tools/workflow/test/test-hooks.sh
 if [ "$WINDOWS" -eq 0 ]; then
   start workflow-bash bash tools/workflow/test/test-workflow.sh

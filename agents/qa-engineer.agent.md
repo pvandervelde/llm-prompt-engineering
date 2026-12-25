@@ -7,7 +7,7 @@ tier: templated
 maxTurns: 30
 ---
 
-<!-- Generated from claude-agents/qa-engineer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/qa-engineer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

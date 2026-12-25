@@ -6,7 +6,7 @@ model: Claude Sonnet 5 (copilot)
 tier: judgment
 ---
 
-<!-- Generated from claude-agents/compliance-reviewer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/compliance-reviewer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

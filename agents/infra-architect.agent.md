@@ -10,7 +10,7 @@ handoffs:
     prompt: "Infrastructure architecture is complete. Please translate the architectural decisions into concrete Terraform module definitions, resource configurations, and deployment contracts."
 ---
 
-<!-- Generated from claude-agents/infra-architect.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/infra-architect.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

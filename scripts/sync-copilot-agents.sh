@@ -2,8 +2,8 @@
 # Generates the text of the Copilot agents from the Claude ones, so a change is
 # made once. Dev-only: never distributed to other repos.
 #
-#   tools/sync-copilot-agents.sh          rewrite agents/*.agent.md
-#   tools/sync-copilot-agents.sh --check  change nothing; fail if one is out of date
+#   scripts/sync-copilot-agents.sh          rewrite agents/*.agent.md
+#   scripts/sync-copilot-agents.sh --check  change nothing; fail if one is out of date
 #
 # Edit instructions in claude-agents/<name>.md. The frontmatter (model, tools,
 # handoffs) of agents/<name>.agent.md is written by hand and kept as it is.
@@ -32,7 +32,7 @@ swap() { BODY="${BODY//"$1"/"$2"}"; }
 # must_swap: for one agent's own difference. Fails when the text it replaces is
 # gone, so a difference can't be lost silently when the Claude file changes.
 must_swap() {
-  [[ "$BODY" == *"$1"* ]] || fail "$NAME: text to replace not found, update tools/sync-copilot-agents.sh: $1"
+  [[ "$BODY" == *"$1"* ]] || fail "$NAME: text to replace not found, update scripts/sync-copilot-agents.sh: $1"
   swap "$1" "$2"
 }
 
@@ -94,7 +94,7 @@ for source in claude-agents/*.md; do
   translate
   {
     frontmatter "$target"
-    printf '\n<!-- Generated from %s by tools/sync-copilot-agents.sh. Edit that file, not this text. -->\n' "$source"
+    printf '\n<!-- Generated from %s by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->\n' "$source"
     printf '%s\n' "$BODY"
   } > "$TMP/out"
   count=$((count + 1))
@@ -106,6 +106,6 @@ done
 
 echo "$count agents compared"
 if [ "$CHECK" -eq 1 ] && [ "$stale" -eq 1 ]; then
-  echo "run: tools/sync-copilot-agents.sh"
+  echo "run: scripts/sync-copilot-agents.sh"
   exit 1
 fi

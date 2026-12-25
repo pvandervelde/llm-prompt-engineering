@@ -13,7 +13,7 @@ handoffs:
     prompt: "UX design is complete. Please use the UX assertions to generate test specifications for UI behaviour and state transitions."
 ---
 
-<!-- Generated from claude-agents/ux-designer.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/ux-designer.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

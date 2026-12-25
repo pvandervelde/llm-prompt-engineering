@@ -191,6 +191,7 @@ and CI can use the same command:
   toolchain's block. Add your own check by adding a key there and naming it in the list.
   Without a `checks` block the defaults are `[format_check, build]` and
   `[format_check, lint, build, test, stubs]`.
+- To use a script of your own, point a check at it (see below).
 - Every check runs even if an earlier one failed. Output goes to `.llm/check/<name>.log`, and
   the end of each failing log is printed. Exits `1` if anything failed.
 - A listed check with no command **fails**. Remove the name from the list if you don't want it.
@@ -199,6 +200,23 @@ and CI can use the same command:
 - Commands run through `bash` in `workflow.sh`, and in `workflow.ps1` on Linux/macOS. On
   Windows, `workflow.ps1` uses `cmd`.
 - `stubs` is built in, see below.
+
+**Your own script.** What the checks are is up to your repository. If it already has a script
+that runs them, add it to your toolchain's block and list it:
+
+```yaml
+toolchains:
+  dotnet:
+    # ...keep the other commands: agents use `test`, `mutation` and so on by name
+    all:   "./scripts/check.sh"
+    quick: "./scripts/check.sh --fast"
+checks:
+  fast: [quick]
+  full: [all, stubs]
+```
+
+The script must exit non-zero when anything fails. It counts as one check, with one result and one
+log. List the commands separately if you want a result for each.
 
 **Stubs.** Unfinished code (`NotImplementedException`, `todo!()`, `new Error("TODO")`, ...) must
 name the issue that will finish it, on the same line or the line above. Mark fakes and hardcoded

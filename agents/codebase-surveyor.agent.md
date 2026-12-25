@@ -10,7 +10,7 @@ handoffs:
     prompt: "The codebase survey is complete and written to .llm/codebase-survey.md. Please read it and continue task planning."
 ---
 
-<!-- Generated from claude-agents/codebase-surveyor.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/codebase-surveyor.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 

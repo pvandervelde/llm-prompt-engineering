@@ -14,6 +14,7 @@ Thank you for your interest in contributing to this project! This guide will hel
 - **`workflow/`**: `pipelines.yml` — the declarative pipeline schema the workflow engine reads
 - **`tools/workflow/`**: The `workflow` CLI engine (PowerShell and Bash) that drives phase sequencing and gating
 - **`tools/ai-bootstrap/`**: Global installer (`install.sh`/`.ps1`) and per-repo bootstrap scripts (`bootstrap-ai-repo.*`)
+- **`scripts/`**: This repository's own scripts, such as `check.sh`. Never distributed, unlike `tools/`
 - **`prompts/`**: Reusable prompt templates for repository analysis and group review
 - **`catalog/`**: Codebase catalog generator (symbol index for agents)
 
@@ -22,7 +23,7 @@ Thank you for your interest in contributing to this project! This guide will hel
 ### Adding or Changing an Agent
 
 1. Change the instructions in `claude-agents/<name>.md`, then run
-   `./tools/sync-copilot-agents.sh`. It rewrites the text of `agents/<name>.agent.md`; CI fails
+   `./scripts/sync-copilot-agents.sh`. It rewrites the text of `agents/<name>.agent.md`; CI fails
    if you forget. The frontmatter of the Copilot file (model, tools, handoffs) is written by
    hand and kept. Where Copilot really needs other text, add it to `translate` in the script.
 2. The agents that exist only for Copilot (such as `reviewer` and `tracker`) are edited in
@@ -59,7 +60,7 @@ Thank you for your interest in contributing to this project! This guide will hel
 
 Before submitting changes:
 
-1. Run `./tools/check.sh` (Git Bash on Windows). It runs the same checks as CI, prints a
+1. Run `./scripts/check.sh` (Git Bash on Windows). It runs the same checks as CI, prints a
    pass/fail summary, and writes one log per check to `.llm/check/`. A check whose tool is
    missing is reported as skipped; CI uses `--strict`, which treats a skip as a failure
 2. Test any new prompts with your preferred LLM tool

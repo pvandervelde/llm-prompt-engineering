@@ -22,7 +22,7 @@ handoffs:
     prompt: "Architecture is complete. Please perform a security review of the design, checking for hardcoded secrets, proper secret management, and adherence to security standards."
 ---
 
-<!-- Generated from claude-agents/architect.md by tools/sync-copilot-agents.sh. Edit that file, not this text. -->
+<!-- Generated from claude-agents/architect.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 
