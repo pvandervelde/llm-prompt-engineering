@@ -49,6 +49,28 @@ json_field() {
     | sed -E 's/^"(.*)"$/\1/'
 }
 
+# Writes a .tech-decisions.yml whose commands work in any shell on any OS.
+# $2 replaces the smoke command, $3 the test command.
+good_config() {
+  cat > "$1/.tech-decisions.yml" <<TD
+toolchains:
+  default: fake  # comment
+  detect:
+    - if_exists: "*.nomatch|nomatch.txt"
+      toolchain: other
+  fake:
+    build: "git --version"
+    test:  "${3:-git --version}"
+    lint:  null
+checks:
+  fast: [build]
+  full: [build, test]  # comment
+run:
+  smoke: "${2:-git --version}"
+  not_runnable: null
+TD
+}
+
 # Sets up a fresh scratch git repo at $1 with workflow.sh + pipelines.yml copied in.
 new_scratch() {
   local dir="$1"
@@ -58,6 +80,7 @@ new_scratch() {
   cp -r "$LIB_DIR" "$dir/tools/workflow/lib"
   cp "$WORKFLOW_SH" "$dir/tools/workflow/workflow.sh"
   chmod +x "$dir/tools/workflow/workflow.sh"
+  good_config "$dir"
   (
     cd "$dir"
     git init -q
@@ -72,7 +95,7 @@ new_scratch() {
 
 wf() {
   local dir="$1"; shift
-  (cd "$dir" && bash tools/workflow/workflow.sh "$@")
+  (cd "$dir" && bash tools/workflow/workflow.sh "$@" 2>/dev/null)
 }
 
 echo "=== tools/workflow/test/test-workflow.sh ==="
@@ -114,7 +137,9 @@ assert_contains "10 both parallel phases done -> advances to DOCUMENT" "$out" '"
 
 wf "$SCR" gate --phase DOCUMENT --verdict done >/dev/null
 out=$(wf "$SCR" next)
-assert_contains "11 advances to VERIFY" "$out" '"phase":"VERIFY"'
+assert_contains "11 advances to RUN, which the engine executes" "$out" '"phase":"RUN","agent":"engine"'
+out=$(wf "$SCR" run)
+assert_eq "11b a passing run advances to VERIFY" "VERIFY" "$(json_field "$out" nextPhase)"
 
 out=$(wf "$SCR" gate --phase VERIFY --verdict PASS)
 assert_eq "12 VERIFY PASS triggers onPass=open-pr" "open-pr" "$(json_field "$out" onPass)"
@@ -303,6 +328,7 @@ cat > "$SCR9/.llm/tasks.md" <<'TASKS'
 ```yaml
 id: "1.0"
 title: "Core shared types"
+issue: "#7"
 deps: []
 criticality: domain_logic
 specRefs: []
@@ -324,7 +350,7 @@ domain: backend
 TASKS
 
 out=$(wf "$SCR9" tasks next)
-assert_contains "49 tasks next returns the task with no unmet deps first" "$out" '"id":"1.0"'
+assert_eq "49 tasks next returns the task with no unmet deps first, with its issue" "1.0 #7" "$(json_field "$out" id) $(json_field "$out" issue)"
 
 # Mark 1.0 done via a targeted line edit (sed -i global would touch every status: line).
 line=$(grep -n '^status: ready' "$SCR9/.llm/tasks.md" | head -1 | cut -d: -f1)
@@ -335,7 +361,7 @@ assert_contains "50 tasks next advances once the dependency is done" "$out" '"id
 line=$(grep -n '^status: ready' "$SCR9/.llm/tasks.md" | head -1 | cut -d: -f1)
 sed -i "${line}s/status: ready/status: done/" "$SCR9/.llm/tasks.md"
 out=$(wf "$SCR9" tasks next)
-assert_eq "51 tasks next reports none-ready once every task is done" '{"task":null,"reason":"none-ready"}' "$out"
+assert_eq "51 tasks next reports all-done once every task is done" '{"task":null,"reason":"all-done"}' "$out"
 
 cat > "$SCR9/.llm/tasks.md" <<'CYCLE'
 - [ ] 2.0 A
@@ -381,6 +407,7 @@ criticality: domain_logic
 specRefs: []
 status: ready
 domain: backend
+demo: "git --version"
 ```
 CTASK
 wf "$SCR10" init --task c1 --pipeline software >/dev/null
@@ -391,6 +418,7 @@ wf "$SCR10" gate --phase REFACTOR --verdict CLEAN >/dev/null
 wf "$SCR10" gate --phase AUDIT --verdict CLEAR >/dev/null
 wf "$SCR10" gate --phase SECURITY --verdict CLEAR >/dev/null
 wf "$SCR10" gate --phase DOCUMENT --verdict done >/dev/null
+wf "$SCR10" run >/dev/null
 wf "$SCR10" gate --phase VERIFY --verdict PASS >/dev/null
 wf "$SCR10" complete --task c1 >/dev/null
 assert_contains "54 complete also flips the structured task record's status to done" "$(cat "$SCR10/.llm/tasks.md")" "status: done"
@@ -447,7 +475,7 @@ esac
 out=$(wf "$SCR12" gate --phase SECURITY --verdict CLEAR)
 assert_eq "69 gate on SECURITY advances to DOCUMENT even under tier:minimal (the skip is lazy)" "DOCUMENT" "$(json_field "$out" nextPhase)"
 out=$(wf "$SCR12" next)
-assert_contains "70 next under tier:minimal returns VERIFY directly (DOCUMENT auto-skipped)" "$out" '"phase":"VERIFY"'
+assert_contains "70 next under tier:minimal returns RUN directly (DOCUMENT auto-skipped, RUN never is)" "$out" '"phase":"RUN"'
 assert_contains "70b a skipOnTier skip leaves an audit-trail entry Verifier can recognize as exempt" "$(cat "$SCR12/.llm/workflow-state.md")" "AUDIT: skipped (tier: minimal, skipOnTier)"
 
 echo
@@ -486,8 +514,9 @@ echo "Tier 8 - the gate fails closed (verdicts, phase order, malformed input)"
 drive_to() {
   local dir="$1" stop="$2" p
   wf "$dir" init --task g1 --pipeline software >/dev/null
-  for p in SPEC_REVIEW_GATE RED GREEN REFACTOR AUDIT SECURITY DOCUMENT; do
+  for p in SPEC_REVIEW_GATE RED GREEN REFACTOR AUDIT SECURITY DOCUMENT RUN; do
     [ "$p" = "$stop" ] && return 0
+    if [ "$p" = RUN ]; then wf "$dir" run >/dev/null; continue; fi
     wf "$dir" gate --phase "$p" --verdict done >/dev/null
   done
 }
@@ -529,6 +558,127 @@ out=$(wf "$SCR18" gate --phase SECURITY --verdict CLEAR); code=$?
 assert_eq "89 parallel phases may gate in either order" "0" "$code"
 out=$(wf "$SCR18" gate --phase SECURITY --verdict FAIL 2>&1); code=$?
 assert_eq "90 re-gating a phase that already passed is rejected" "1" "$code"
+
+echo
+echo "Tier 9 - check, run, demos and stubs"
+
+# task_file <dir> <status of s1> <demo of s1> <demo of s2>; an empty demo omits the field.
+task_file() {
+  local n demo status
+  : > "$1/.llm/tasks.md"
+  for n in 1 2; do
+    if [ "$n" = 1 ]; then status="$2"; demo="$3"; else status="ready"; demo="$4"; fi
+    printf -- '- [ ] s%s Slice\n\n```yaml\nid: "s%s"\ntitle: "Slice"\nissue: "#1%s"\ndeps: []\nstatus: %s\ndomain: backend\n' "$n" "$n" "$n" "$status" >> "$1/.llm/tasks.md"
+    [ -z "$demo" ] || printf 'demo: "%s"\n' "$demo" >> "$1/.llm/tasks.md"
+    printf '```\n\n' >> "$1/.llm/tasks.md"
+  done
+}
+at_run() {  # drives task $2 to RUN on its own branch
+  local p
+  wf "$1" init --task "$2" --pipeline software >/dev/null
+  for p in SPEC_REVIEW_GATE RED GREEN REFACTOR AUDIT SECURITY DOCUMENT; do wf "$1" gate --phase "$p" --verdict done >/dev/null; done
+}
+
+SCR20="$(mktemp -d)"; new_scratch "$SCR20"
+out=$(wf "$SCR20" check); code=$?
+assert_eq "91 check passes and exits 0 when every command does" "0 PASS 2" "$code $(json_field "$out" result) $(json_field "$out" steps)"
+out=$(wf "$SCR20" check --fast)
+assert_eq "92 check --fast runs only checks.fast" "1" "$(json_field "$out" steps)"
+good_config "$SCR20" "" "git no-such-command"
+out=$(wf "$SCR20" check); code=$?
+assert_eq "93 one failing command fails check" "1 FAIL" "$code $(json_field "$out" result)"
+assert_contains "94 check names what failed" "$out" '"failed":["test"]'
+assert_contains "95 check keeps the failing command's output" "$(cat "$SCR20/.llm/check/test.log")" "no-such-command"
+sed -i 's/full: .*/full: [build, lint]/' "$SCR20/.tech-decisions.yml"
+out=$(wf "$SCR20" check); code=$?
+assert_contains "96 a listed check with no command fails instead of being skipped" "$code $out" '"failed":["lint"]'
+sed -i 's/full: .*/full: []/' "$SCR20/.tech-decisions.yml"
+out=$(wf "$SCR20" check); code=$?
+assert_eq "97 an empty check list is an error, not a pass" "1" "$code"
+rm "$SCR20/.tech-decisions.yml"
+out=$(wf "$SCR20" check); code=$?
+assert_eq "98 check without .tech-decisions.yml fails" "1 FAIL" "$code $(json_field "$out" result)"
+good_config "$SCR20"
+mkdir -p "$SCR20/deep/er"; : > "$SCR20/deep/er/x.nomatch"
+out=$(wf "$SCR20" check)
+assert_eq "99 toolchain detection finds a match in a subfolder" "other" "$(json_field "$out" toolchain)"
+
+SCR21="$(mktemp -d)"; new_scratch "$SCR21"
+at_run "$SCR21" s1
+out=$(wf "$SCR21" gate --phase RUN --verdict PASS); code=$?
+assert_eq "100 no verdict can gate RUN" "1" "$code"
+good_config "$SCR21" "git no-such-command"
+out=$(wf "$SCR21" run); code=$?
+assert_eq "101 a failing smoke command fails RUN" "1 FAIL" "$code $(json_field "$out" result)"
+assert_contains "102 RUN is still due after a failure" "$(wf "$SCR21" next)" '"phase":"RUN"'
+sed -i 's/smoke: .*/smoke: null/' "$SCR21/.tech-decisions.yml"
+out=$(wf "$SCR21" run); code=$?
+assert_eq "103 RUN pauses when neither smoke nor not_runnable is set" "1 PAUSE run-not-configured" "$code $(json_field "$out" result) $(json_field "$out" reason)"
+sed -i 's/not_runnable: .*/not_runnable: "a library"/' "$SCR21/.tech-decisions.yml"
+task_file "$SCR21" ready "" "git --version"
+out=$(wf "$SCR21" run)
+assert_contains "104 a slice without a demo fails RUN" "$out" '"failed":["demo-s1"]'
+task_file "$SCR21" ready "git --version" "git no-such-command"
+out=$(wf "$SCR21" run); code=$?
+assert_eq "105 not_runnable skips smoke only, and later slices' demos are not run" "0 ADVANCE 4" "$code $(json_field "$out" result) $(json_field "$out" steps)"
+assert_contains "106 the skipped smoke is recorded" "$(cat "$SCR21/.llm/workflow-state.md")" "smoke skipped (run.not_runnable)"
+out=$(wf "$SCR21" run); code=$?
+assert_eq "107 run outside an engine phase is rejected" "1" "$code"
+
+SCR22="$(mktemp -d)"; new_scratch "$SCR22"
+at_run "$SCR22" s2
+task_file "$SCR22" done "git no-such-command" "git --version"
+out=$(wf "$SCR22" run)
+assert_contains "108 a broken demo from an earlier slice fails RUN" "$out" '"failed":["demo-s1"]'
+task_file "$SCR22" done "git status" "git --version"
+mkdir -p "$SCR22/src" "$SCR22/tests"
+echo 'throw new NotImplementedException();' > "$SCR22/src/a.cs"
+out=$(wf "$SCR22" run)
+assert_contains "109 a stub with no owner fails RUN" "$out" '"failed":["stubs"]'
+assert_contains "110 the stub log gives the location" "$(cat "$SCR22/.llm/run/stubs.log")" "src/a.cs:1: no owner"
+echo 'throw new NotImplementedException(); // STUB(#12)' > "$SCR22/src/a.cs"
+out=$(wf "$SCR22" run)
+assert_contains "111 a stub owned by the task being finished fails RUN" "$out" '"failed":["stubs"]'
+echo 'throw new NotImplementedException(); // STUB(s2)' > "$SCR22/src/a.cs"
+out=$(wf "$SCR22" run)
+assert_contains "112 a stub that names a task id instead of an issue fails RUN" "$out" '"failed":["stubs"]'
+printf '// STUB(PROJ-13): returned later\nthrow new NotImplementedException();\n' > "$SCR22/src/a.cs"
+printf -- '- [ ] s3 Later\n\n```yaml\nid: "s3"\ntitle: "Later"\nissue: PROJ-13\ndeps: []\nstatus: ready\ndomain: backend\ndemo: "git --version"\n```\n' >> "$SCR22/.llm/tasks.md"
+echo 'Assert.Throws<NotImplementedException>();' > "$SCR22/tests/a.cs"
+out=$(wf "$SCR22" run); code=$?
+assert_eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" "$code $(json_field "$out" result)"
+out=$(wf "$SCR22" run --release)
+assert_contains "114 release fails on the stub and on open tasks" "$out" '"failed":["stubs","task-s2","task-s3"]'
+rm "$SCR22/src/a.cs"
+sed -i 's/^status: ready/status: done/' "$SCR22/.llm/tasks.md"
+out=$(wf "$SCR22" run --release); code=$?
+assert_eq "115 release passes with every task done and no stubs" "0 PASS" "$code $(json_field "$out" result)"
+rm "$SCR22/.llm/tasks.md"
+out=$(wf "$SCR22" run --release); code=$?
+assert_eq "116 release without structured tasks fails" "1 FAIL" "$code $(json_field "$out" result)"
+
+SCR23="$(mktemp -d)"; new_scratch "$SCR23"
+drive_to "$SCR23" VERIFY
+wf "$SCR23" gate --phase VERIFY --verdict PASS >/dev/null
+printf -- '- [ ] g1 Slice\n  - [x] 1.1 Built\n  - [ ] 1.2 Wired in\n- [ ] g2 Other\n  - [ ] 2.1 Later\n' > "$SCR23/.llm/tasks.md"
+out=$(wf "$SCR23" complete --task g1); code=$?
+assert_eq "117 complete refuses a task with unticked items" "1" "$code"
+assert_contains "118 complete names the unticked items of that task only" "$out" "unticked items: 1.2\""
+sed -i 's/\[ \] 1.2/[x] 1.2/' "$SCR23/.llm/tasks.md"
+out=$(wf "$SCR23" complete --task g1)
+assert_eq "119 complete succeeds once they are ticked" "true" "$(json_field "$out" taskMarked)"
+
+SCR24="$(mktemp -d)"; new_scratch "$SCR24"
+at_run "$SCR24" s1
+echo 'while true; do sleep 1; done' > "$SCR24/hang.sh"
+good_config "$SCR24" "bash hang.sh"
+echo '  timeout_seconds: 1' >> "$SCR24/.tech-decisions.yml"
+out=$(wf "$SCR24" run); code=$?
+assert_eq "120 a smoke command that never ends is stopped and fails" "1 FAIL" "$code $(json_field "$out" result)"
+
+SCR25="$(mktemp -d)"; new_scratch "$SCR25"
+out=$(wf "$SCR25" next)
+assert_contains "121 an error raised inside a captured call still reaches stdout" "$out" "no active task"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

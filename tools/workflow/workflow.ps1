@@ -21,14 +21,17 @@ $ErrorActionPreference = "Stop"
 Import-Module powershell-yaml -ErrorAction Stop
 
 . (Join-Path $PSScriptRoot "lib/State.ps1")
+. (Join-Path $PSScriptRoot "lib/Run.ps1")
 
 $ValidReasons = @("spec-gap", "blocked", "safety-critical-survivor", "formal-counterexample", "critical-finding", "fail")
 $PassVerdicts = @("done", "clear", "clean", "pass")
 
 function Fail {
     param([string]$Message)
-    [PSCustomObject]@{ error = $Message } | ConvertTo-Json -Compress
-    exit 1
+    # Reported by the dispatcher at the end of this file: output written here
+    # would be lost whenever the caller captures a function's result.
+    $script:FailMessage = $Message
+    throw "workflow: $Message"
 }
 
 function Get-RepoRoot {
@@ -337,6 +340,12 @@ function Invoke-Next {
 
 function Invoke-Gate {
     param([string[]]$ArgList)
+    Invoke-GateCore -ArgList $ArgList | ConvertTo-Json -Compress
+}
+
+# -FromEngine is passed only by Invoke-Run, so a caller cannot gate an engine phase.
+function Invoke-GateCore {
+    param([string[]]$ArgList, [switch]$FromEngine)
     $pipeline = ""; $phaseId = ""; $verdict = ""; $actual = ""; $target = ""
     $reasons = @()
     $i = 0
@@ -382,6 +391,7 @@ function Invoke-Gate {
     $phase = Get-Phase -PipelineBlock $block -PhaseId $phaseId
     if (-not $phase) { Fail "unknown phase: $phaseId" }
     $pauseWhen = @(Get-PhaseList -Phase $phase -Field "pauseWhen")
+    if (-not $FromEngine -and $phase.agent -eq "engine") { Fail "gate: $phaseId is decided by 'workflow run', not by a verdict" }
 
     # Only a phase `next` could have returned may be gated: the current phase
     # or one of its parallel siblings, and only until it has gated clean.
@@ -444,7 +454,7 @@ function Invoke-Gate {
         Add-StateBlockingIssue -Path $stateFile -Line "**[$phaseId]** $blockingReason"
     }
 
-    [PSCustomObject]@{ result = $result; nextPhase = $nextPhase; onPass = $onPass } | ConvertTo-Json -Compress
+    return [PSCustomObject]@{ result = $result; nextPhase = $nextPhase; onPass = $onPass }
 }
 
 function Invoke-Complete {
@@ -472,6 +482,14 @@ function Invoke-Complete {
     $tasksFile = Join-Path $root ".llm/tasks.md"
     if (Test-Path $tasksFile) {
         $lines = Get-Content $tasksFile
+        $openItems = @()
+        $inTask = $false
+        foreach ($line in $lines) {
+            if ($line -match '^- \[[ x]\] (\S+)') { $inTask = $Matches[1] -ceq $task; continue }
+            if ($line -match '^#') { $inTask = $false }
+            if ($inTask -and $line -match '^ +- \[ \] (\S+)') { $openItems += $Matches[1] }
+        }
+        if ($openItems.Count -gt 0) { Fail "complete: $task still has unticked items: $($openItems -join ',')" }
         $pattern = "^- \[ \] $([regex]::Escape($task)) "
         $inBlock = $false
         $idMatch = $false
@@ -738,29 +756,24 @@ function Get-InlineListString {
     return ($items -join ',')
 }
 
-function Invoke-TasksNext {
-    $root = Get-RepoRoot
-    $tasksFile = Join-Path $root ".llm/tasks.md"
-    if (-not (Test-Path $tasksFile)) {
-        [PSCustomObject]@{ task = $null; reason = "no-tasks-file" } | ConvertTo-Json -Compress
-        return
-    }
-
-    $lines = Get-Content $tasksFile
-    $tasks = [ordered]@{}
+# Reads each ```yaml task block in .llm/tasks.md, in file order.
+function Get-TaskRecords {
+    param([string]$Root)
+    $tasksFile = Join-Path $Root ".llm/tasks.md"
+    if (-not (Test-Path $tasksFile)) { return }
     $inBlock = $false
     $current = $null
-    foreach ($line in $lines) {
+    foreach ($line in (Get-Content $tasksFile)) {
         if ($line -eq '```yaml') {
             $inBlock = $true
-            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = "" }
+            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = ""; demo = ""; issue = "" }
             continue
         }
         if ($line -eq '```') {
             if ($inBlock -and $current.id) {
                 $current.deps = Get-InlineListString $current.deps
                 $current.specRefs = Get-InlineListString $current.specRefs
-                $tasks[$current.id] = $current
+                $current
             }
             $inBlock = $false
             continue
@@ -773,7 +786,23 @@ function Invoke-TasksNext {
         elseif ($line -match '^specRefs:\s*(.*)$') { $current.specRefs = $Matches[1] }
         elseif ($line -match '^status:\s*(.*)$') { $current.status = $Matches[1] }
         elseif ($line -match '^domain:\s*(.*)$') { $current.domain = $Matches[1] }
+        elseif ($line -match '^demo:\s*(.*)$') { $current.demo = ConvertFrom-YamlScalar $Matches[1] }
+        elseif ($line -match '^issue:\s*(.*)$') {
+            $value = $Matches[1] -replace "^[`"']|[`"']$", ""
+            $current.issue = if ($value -eq "null" -or $value -eq "~") { "" } else { $value }
+        }
     }
+}
+
+function Invoke-TasksNext {
+    $root = Get-RepoRoot
+    if (-not (Test-Path (Join-Path $root ".llm/tasks.md"))) {
+        [PSCustomObject]@{ task = $null; reason = "no-tasks-file" } | ConvertTo-Json -Compress
+        return
+    }
+
+    $tasks = [ordered]@{}
+    foreach ($record in (Get-TaskRecords -Root $root)) { $tasks[$record.id] = $record }
 
     if ($tasks.Count -eq 0) {
         [PSCustomObject]@{ task = $null; reason = "no-structured-tasks" } | ConvertTo-Json -Compress
@@ -827,20 +856,33 @@ function Invoke-TasksNext {
         }
     }
 
-    [PSCustomObject]@{ task = $null; reason = "none-ready" } | ConvertTo-Json -Compress
+    $open = @($tasks.Keys | Where-Object { $tasks[$_].status -ne "done" })
+    $reason = if ($open.Count -eq 0) { "all-done" } else { "none-ready" }
+    [PSCustomObject]@{ task = $null; reason = $reason } | ConvertTo-Json -Compress
 }
 
-switch ($Command) {
-    "init" { Invoke-Init -ArgList $Rest }
-    "next" { Invoke-Next -ArgList $Rest }
-    "gate" { Invoke-Gate -ArgList $Rest }
-    "complete" { Invoke-Complete -ArgList $Rest }
-    "classify" { Invoke-Classify -ArgList $Rest }
-    "context" { Invoke-Context -ArgList $Rest }
-    "tasks" {
-        if ($Rest.Count -lt 1 -or $Rest[0] -ne "next") { Fail "tasks: usage: workflow.ps1 tasks next" }
-        Invoke-TasksNext
+$script:FailMessage = $null
+try {
+    switch ($Command) {
+        "init" { Invoke-Init -ArgList $Rest }
+        "next" { Invoke-Next -ArgList $Rest }
+        "gate" { Invoke-Gate -ArgList $Rest }
+        "check" { Invoke-Check -ArgList $Rest }
+        "run" { Invoke-Run -ArgList $Rest }
+        "complete" { Invoke-Complete -ArgList $Rest }
+        "classify" { Invoke-Classify -ArgList $Rest }
+        "context" { Invoke-Context -ArgList $Rest }
+        "tasks" {
+            if ($Rest.Count -lt 1 -or $Rest[0] -ne "next") { Fail "tasks: usage: workflow.ps1 tasks next" }
+            Invoke-TasksNext
+        }
+        "tier" { Invoke-Tier -ArgList $Rest }
+        default { Fail "unknown command: $Command" }
     }
-    "tier" { Invoke-Tier -ArgList $Rest }
-    default { Fail "unknown command: $Command" }
+} catch {
+    if ($null -eq $script:FailMessage) { throw }
+    [PSCustomObject]@{ error = $script:FailMessage } | ConvertTo-Json -Compress
+    exit 1
 }
+# A stale $LASTEXITCODE (git grep returns 1 for "no matches") must not leak out.
+exit 0

@@ -10,12 +10,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/pipeline.sh"
 # shellcheck source=lib/state.sh
 source "${SCRIPT_DIR}/lib/state.sh"
+# shellcheck source=lib/run.sh
+source "${SCRIPT_DIR}/lib/run.sh"
 
 VALID_REASONS="spec-gap blocked safety-critical-survivor formal-counterexample critical-finding fail"
 PASS_VERDICTS="done clear clean pass"
+ENGINE_GATE=0  # set only by cmd_run, so a caller cannot gate an engine phase
 
+exec 3>&1  # the real stdout, so die is still seen inside $(...)
 die() {
-  printf '{"error":"%s"}\n' "$1"
+  printf '{"error":"%s"}\n' "$1" >&3
   exit 1
 }
 
@@ -420,6 +424,9 @@ cmd_gate() {
   phase_block=$(pl_phase_block "$block" "$phase")
   [ -n "$phase_block" ] || die "unknown phase: ${phase}"
   pausewhen=$(pl_phase_list "$phase_block" pauseWhen)
+  if [ "$ENGINE_GATE" -eq 0 ] && [ "$(pl_phase_scalar "$phase_block" agent)" = "engine" ]; then
+    die "gate: ${phase} is decided by 'workflow run', not by a verdict"
+  fi
 
   # Only a phase `next` could have returned may be gated: the current phase
   # or one of its parallel siblings, and only until it has gated clean.
@@ -518,8 +525,14 @@ cmd_complete() {
   current_phase=$(state_get_field "$state_file" "Current Phase")
   [ "$current_phase" = "DONE" ] || die "pipeline not finished (current phase: ${current_phase})"
 
-  local marked="false" tasks_file="${root}/.llm/tasks.md"
+  local marked="false" tasks_file="${root}/.llm/tasks.md" open_items
   if [ -f "$tasks_file" ]; then
+    open_items=$(awk -v target="$task" '
+      /^- \[[ x]\] / { line = substr($0, 7); split(line, w, " "); inb = (w[1] == target); next }
+      /^#/ { inb = 0 }
+      inb && /^ +- \[ \] / { sub(/^ +- \[ \] /, ""); split($0, w, " "); print w[1] }
+    ' "$tasks_file" | paste -sd, -)
+    [ -z "$open_items" ] || die "complete: ${task} still has unticked items: $(json_escape "$open_items")"
     if grep -q -E "^- \[ \] ${task} " "$tasks_file"; then
       sed -i -E "s/^- \[ \] ${task} /- [x] ${task} /" "$tasks_file"
       marked="true"
@@ -801,14 +814,16 @@ cmd_context() {
 # joined with \x01 (not tab -- bash `read`'s IFS-whitespace collapsing drops
 # empty fields on tab, same bug class fixed in assertions_json; \x01 isn't
 # IFS-whitespace so it never collapses). One record per line:
-# id\x01title\x01deps\x01criticality\x01specRefs\x01status\x01domain
+# id\x01title\x01deps\x01criticality\x01specRefs\x01status\x01domain\x01demo\x01issue
 tasks_records() {
   local file="$1"
   awk '
-    function emit() { if (id != "") printf "%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\n", id, title, deps, criticality, specrefs, status, domain }
-    /^```yaml$/ { inb=1; id=""; title=""; deps=""; criticality=""; specrefs=""; status=""; domain=""; next }
+    function emit() { if (id != "") printf "%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\x01%s\n", id, title, deps, criticality, specrefs, status, domain, demo, issue }
+    /^```yaml$/ { inb=1; id=""; title=""; deps=""; criticality=""; specrefs=""; status=""; domain=""; demo=""; issue=""; next }
     /^```$/ { if (inb) { inb=0; emit() }; next }
     inb && /^id: */ { sub(/^id: */, ""); gsub(/^"|"$/, ""); id=$0 }
+    inb && /^demo: */ { sub(/^demo: */, ""); demo=$0 }
+    inb && /^issue: */ { sub(/^issue: */, ""); gsub(/^["\047]|["\047]$/, ""); issue=($0 == "null" || $0 == "~" ? "" : $0) }
     inb && /^title: */ { sub(/^title: */, ""); gsub(/^"|"$/, ""); title=$0 }
     inb && /^deps: */ { sub(/^deps: */, ""); deps=$0 }
     inb && /^criticality: */ { sub(/^criticality: */, ""); criticality=$0 }
@@ -853,10 +868,10 @@ cmd_tasks_next() {
     return 0
   fi
 
-  declare -A deps_of status_of title_of criticality_of specrefs_of domain_of
-  local ids=() id title deps criticality specrefs status domain
+  declare -A deps_of status_of title_of criticality_of specrefs_of domain_of demo_of issue_of
+  local ids=() id title deps criticality specrefs status domain demo issue
 
-  while IFS=$'\x01' read -r id title deps criticality specrefs status domain; do
+  while IFS=$'\x01' read -r id title deps criticality specrefs status domain demo issue; do
     [ -z "$id" ] && continue
     ids+=("$id")
     deps_of["$id"]=$(strip_inline_list "$deps")
@@ -865,6 +880,8 @@ cmd_tasks_next() {
     criticality_of["$id"]="$criticality"
     specrefs_of["$id"]=$(strip_inline_list "$specrefs")
     domain_of["$id"]="$domain"
+    demo_of["$id"]=$(yaml_scalar "$demo")
+    issue_of["$id"]="$issue"
   done <<< "$records"
 
   # Cycle detection (DFS, 0=unvisited 1=visiting 2=done) over the whole graph
@@ -910,25 +927,30 @@ cmd_tasks_next() {
       done
     fi
     if [ "$all_deps_done" -eq 1 ]; then
-      printf '{"task":{"id":"%s","title":"%s","deps":"%s","criticality":"%s","specRefs":"%s","status":"%s","domain":"%s"}}\n' \
+      printf '{"task":{"id":"%s","title":"%s","deps":"%s","criticality":"%s","specRefs":"%s","status":"%s","domain":"%s","demo":"%s","issue":"%s"}}\n' \
         "$(json_escape "$id")" "$(json_escape "${title_of[$id]}")" "$(json_escape "${deps_of[$id]}")" \
         "$(json_escape "${criticality_of[$id]}")" "$(json_escape "${specrefs_of[$id]}")" \
-        "$(json_escape "${status_of[$id]}")" "$(json_escape "${domain_of[$id]}")"
+        "$(json_escape "${status_of[$id]}")" "$(json_escape "${domain_of[$id]}")" "$(json_escape "${demo_of[$id]}")" "$(json_escape "${issue_of[$id]}")"
       return 0
     fi
   done
 
-  printf '{"task":null,"reason":"none-ready"}\n'
+  for id in "${ids[@]}"; do
+    [ "${status_of[$id]}" = "done" ] || { printf '{"task":null,"reason":"none-ready"}\n'; return 0; }
+  done
+  printf '{"task":null,"reason":"all-done"}\n'
 }
 
 main() {
   local cmd="${1:-}"
-  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|complete|classify|context|tasks|tier> [options]"
+  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|complete|classify|context|tasks|tier> [options]"
   shift
   case "$cmd" in
     init) cmd_init "$@" ;;
     next) cmd_next "$@" ;;
     gate) cmd_gate "$@" ;;
+    check) cmd_check "$@" ;;
+    run) cmd_run "$@" ;;
     complete) cmd_complete "$@" ;;
     classify) cmd_classify "$@" ;;
     tasks) cmd_tasks "$@" ;;

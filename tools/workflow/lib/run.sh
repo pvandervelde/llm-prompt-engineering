@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+# `workflow check` and `workflow run`: executes the repo's own commands and
+# decides pass/fail from their exit codes, never from an agent's claim.
+# Mirrors Run.ps1. Sourced by workflow.sh, which provides die, repo_root,
+# json_escape, tasks_records, resolve_* and cmd_gate.
+
+DEFAULT_FULL_CHECKS="format_check, lint, build, test, stubs"
+DEFAULT_FAST_CHECKS="format_check, build"
+DEFAULT_STUB_PATTERNS='NotImplementedException|NotImplementedError|todo![(]|unimplemented![(]|new Error[(].(TODO|[Nn]ot [Ii]mplemented)'
+DEFAULT_STUB_EXCLUDE='**/*.md, docs/**, .llm/**, tools/workflow/**, **/test/**, **/tests/**, **/*.Tests/**, **/*Tests.cs, **/*_test.*, **/*.test.*, **/*.spec.*'
+
+# ---- .tech-decisions.yml / task-record values ------------------------------
+
+# Unquotes one YAML scalar and drops a trailing comment. null -> empty.
+yaml_scalar() {
+  local v="$1"
+  if [[ "$v" =~ ^\"(.*)\"[[:space:]]*(#.*)?$ ]]; then
+    v="${BASH_REMATCH[1]}"
+    v="${v//\\\"/\"}"
+    printf '%s' "${v//\\\\/\\}"
+  elif [[ "$v" =~ ^\'(.*)\'[[:space:]]*(#.*)?$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]//\'\'/\'}"
+  else
+    v=$(printf '%s' "$v" | sed -E 's/(^|[[:space:]]+)#.*$//; s/[[:space:]]+$//')
+    case "$v" in null|"~") ;; *) printf '%s' "$v" ;; esac
+  fi
+}
+
+# Raw text of <block>.<key>, or of <block>.<sub>.<key> when $4 is given.
+# Returns 1 when the key is absent, so "unset" and "null" stay distinct.
+tech_raw() {
+  local file="$1" block="$2" key="$3" sub="${4:-}"
+  [ -f "$file" ] || return 1
+  awk -v block="${block}:" -v key="$key" -v sub_="$sub" '
+    { sub(/\r$/, "") }
+    /^[^ #]/ { inb = (index($0, block) == 1); insub = 0; next }
+    !inb { next }
+    sub_ != "" && /^  [^ #]/ { insub = (index($0, "  " sub_ ":") == 1); next }
+    {
+      prefix = (sub_ == "" ? "  " : "    ") key ":"
+      if ((sub_ == "" || insub) && index($0, prefix) == 1) {
+        v = substr($0, length(prefix) + 1); sub(/^[ \t]+/, "", v)
+        print v; found = 1; exit
+      }
+    }
+    END { exit !found }
+  ' "$file"
+}
+
+tech_value() {
+  local raw
+  raw=$(tech_raw "$@") || return 1
+  yaml_scalar "$raw"
+}
+
+# Splits "[a, 'b']" or "a, b" into one unquoted item per line.
+split_list() {
+  local raw item
+  raw=$(printf '%s' "$1" | sed -E 's/\][[:space:]]*#.*$/]/; s/^\[//; s/\][[:space:]]*$//')
+  while IFS= read -r item; do
+    item=$(yaml_scalar "$(printf '%s' "$item" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')")
+    [ -z "$item" ] || printf '%s\n' "$item"
+  done < <(printf '%s\n' "$raw" | tr ',' '\n')
+}
+
+# First toolchains.detect entry with a matching file anywhere in the repo,
+# else toolchains.default. Empty if neither resolves.
+resolve_toolchain() {
+  local root="$1" file="$2" globs name glob
+  if [ -f "$file" ]; then
+    while IFS=$'\t' read -r globs name; do
+      while IFS= read -r glob; do
+        [ -n "$glob" ] || continue
+        if [ -n "$(git -C "$root" ls-files -co --exclude-standard -- ":(glob)**/${glob}" | sed -n 1p)" ]; then
+          printf '%s' "$name"
+          return 0
+        fi
+      done < <(printf '%s\n' "$globs" | tr '|' '\n')
+    done < <(awk '
+      { sub(/\r$/, "") }
+      /^[^ #]/ { inb = /^toolchains:/; ind = 0; next }
+      inb && /^  [^ #]/ { ind = /^  detect:/; next }
+      inb && ind && /- if_exists:/ { g = $0; sub(/^.*if_exists: */, "", g); gsub(/"/, "", g) }
+      inb && ind && /^ +toolchain:/ { t = $2; gsub(/"/, "", t); print g "\t" t }
+    ' "$file")
+  fi
+  tech_value "$file" toolchains default || true
+}
+
+# ---- step execution --------------------------------------------------------
+
+STEP_TOTAL=0
+STEP_FAILED=()
+STEP_LOG_DIR=""
+
+step_record() {
+  local name="$1" rc="$2" log="$STEP_LOG_DIR/$1.log"
+  STEP_TOTAL=$((STEP_TOTAL + 1))
+  if [ "$rc" -eq 0 ]; then
+    echo "PASS  ${name}" >&2
+  else
+    STEP_FAILED+=("$name")
+    echo "FAIL  ${name} (exit ${rc}); last lines of ${log}:" >&2
+    tail -n 20 "$log" | sed 's/^/      /' >&2
+  fi
+}
+
+# step_command <name> <command> <timeout seconds, 0 for none>
+step_command() {
+  local name="$1" cmd="$2" limit="$3" rc=0 log="$STEP_LOG_DIR/$1.log"
+  local wrap=()
+  if [ "$limit" -gt 0 ]; then
+    if command -v timeout >/dev/null 2>&1; then
+      wrap=(timeout -k 10 "$limit")
+    elif command -v perl >/dev/null 2>&1; then
+      wrap=(perl -e 'alarm shift; exec @ARGV' "$limit")  # stock macOS has no timeout
+    fi
+  fi
+  printf '$ %s\n' "$cmd" > "$log"
+  (cd "$ROOT_DIR" && ${wrap[@]+"${wrap[@]}"} bash -c "$cmd") < /dev/null >> "$log" 2>&1 || rc=$?
+  case "$rc" in 124|137|142) echo "stopped: exceeded ${limit}s, or was killed" >> "$log" ;; esac
+  step_record "$name" "$rc"
+}
+
+step_fail() {
+  printf '%s\n' "$2" > "$STEP_LOG_DIR/$1.log"
+  step_record "$1" 1
+}
+
+steps_begin() {
+  ROOT_DIR="$1"
+  STEP_LOG_DIR="$1/.llm/$2"
+  mkdir -p "$STEP_LOG_DIR" || die "cannot create ${STEP_LOG_DIR}"
+  rm -f "${STEP_LOG_DIR:?}"/*.log
+  echo '*' > "$STEP_LOG_DIR/.gitignore"
+}
+
+failed_json() {
+  local out="" n
+  for n in ${STEP_FAILED[@]+"${STEP_FAILED[@]}"}; do out+="${out:+,}\"$(json_escape "$n")\""; done
+  printf '[%s]' "$out"
+}
+
+# ---- stub scan -------------------------------------------------------------
+
+# Files in git name work by its issue, never by its task id: .llm/tasks.md isn't
+# in git, so nobody else could look the task up. Sets ISSUES_KNOWN and
+# ISSUES_FINISHED, padded with spaces. An issue is finished when its last task
+# is; <current task> counts as finished.
+load_issues() {
+  local current="$1" id status issue open=" "
+  ISSUES_KNOWN=" "; ISSUES_FINISHED=" "
+  [ -f "$ROOT_DIR/.llm/tasks.md" ] || return 0
+  while IFS=$'\x01' read -r id _ _ _ _ status _ _ issue; do
+    [ -n "$issue" ] || continue
+    ISSUES_KNOWN+="$issue "
+    [ "$status" = "done" ] || [ "$id" = "$current" ] || open+="$issue "
+  done < <(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  for issue in $ISSUES_KNOWN; do [[ "$open" == *" $issue "* ]] || ISSUES_FINISHED+="$issue "; done
+}
+
+# step_stubs <tech file> <current task or empty> <release 0|1>
+# Every stub must carry STUB(<issue id>) on its own line or the line above, and
+# a task for that issue must still be open. With release=1 no stub may remain.
+step_stubs() {
+  local file="$1" current="$2" release="$3"
+  local log="$STEP_LOG_DIR/stubs.log" patterns excludes specs=() item hits rc=0 bad=0
+  patterns=$(tech_value "$file" stubs patterns) || patterns=""
+  [ -n "$patterns" ] || patterns="$DEFAULT_STUB_PATTERNS"
+  excludes=$(tech_raw "$file" stubs exclude) || excludes="$DEFAULT_STUB_EXCLUDE"
+  while IFS= read -r item; do
+    [ -n "$item" ] && specs+=(":(exclude,glob)${item}")
+  done < <(split_list "$excludes")
+
+  : > "$log"
+  hits=$(git -C "$ROOT_DIR" -c core.quotePath=false grep -nIE --no-color --untracked -e "(${patterns}|STUB[(])" -- . \
+    ":(exclude).tech-decisions.yml" ${specs[@]+"${specs[@]}"} 2>> "$log") || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "stub scan could not run; check stubs.patterns and stubs.exclude" >> "$log"
+    step_record stubs "$rc"
+    return 0
+  fi
+
+  local records="" rest hit path line owner why
+  [ ! -f "$ROOT_DIR/.llm/tasks.md" ] || records=$(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  load_issues "$current"
+
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    path="${hit%%:*}"; rest="${hit#*:}"; line="${rest%%:*}"; rest="${rest#*:}"
+    owner=$(printf '%s\n' "$rest" | sed -nE 's/.*STUB[(]([^)]*)[)].*/\1/p')
+    if [ -z "$owner" ] && [ "$line" -gt 1 ]; then
+      owner=$(sed -n "$((line - 1))p" "$ROOT_DIR/$path" | sed -nE 's/.*STUB[(]([^)]*)[)].*/\1/p')
+    fi
+    why=""
+    if [ "$release" -eq 1 ]; then why="stub remains at release"
+    elif [ -z "$owner" ] || [ "$owner" = "unassigned" ]; then why="no owner; mark it STUB(<issue id>)"
+    elif [[ "$ISSUES_FINISHED" == *" $owner "* ]]; then why="the work for issue ${owner} is finished"
+    elif [ -n "$records" ] && [[ "$ISSUES_KNOWN" != *" $owner "* ]]; then why="no task in .llm/tasks.md has issue ${owner}"
+    fi
+    if [ -n "$why" ]; then
+      bad=1
+      printf '%s:%s: %s\n' "$path" "$line" "$why" >> "$log"
+    fi
+  done <<< "$hits"
+  step_record stubs "$bad"
+}
+
+# ---- commands --------------------------------------------------------------
+
+# Runs each named check except `stubs`, which the callers handle.
+run_checks() {
+  local file="$1" toolchain="$2" names="$3" name cmd
+  while IFS= read -r name; do
+    [ "$name" != "stubs" ] || continue
+    if [ -z "$toolchain" ]; then
+      step_fail "$name" "no toolchain resolved; set toolchains.detect or toolchains.default in .tech-decisions.yml"
+      continue
+    fi
+    cmd=$(tech_value "$file" toolchains "$name" "$toolchain") || cmd=""
+    if [ -z "$cmd" ]; then
+      step_fail "$name" "toolchains.${toolchain}.${name} has no command; set one, or remove ${name} from the checks list"
+    else
+      step_command "$name" "$cmd" 0
+    fi
+  done <<< "$names"
+}
+
+# Prints the check names for fast|full, one per line.
+check_names() {
+  local file="$1" mode="$2" raw
+  if ! raw=$(tech_raw "$file" checks "$mode"); then
+    raw="$DEFAULT_FULL_CHECKS"
+    [ "$mode" != "fast" ] || raw="$DEFAULT_FAST_CHECKS"
+  fi
+  split_list "$raw" | awk '!seen[$0]++'
+}
+
+# Names become log file names, so anything but a plain key is refused.
+require_check_names() {
+  local names="$1" mode="$2"
+  [ -n "$names" ] || die "checks.${mode} is empty in .tech-decisions.yml"
+  if printf '%s\n' "$names" | grep -qvE '^[A-Za-z0-9_-]+$'; then
+    die "checks.${mode} has an invalid check name in .tech-decisions.yml"
+  fi
+}
+
+cmd_check() {
+  local mode="full"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --fast) mode="fast"; shift ;;
+      *) die "check: unknown argument $1" ;;
+    esac
+  done
+  local root file names toolchain
+  root="$(repo_root)"
+  file="$root/.tech-decisions.yml"
+  names=$(check_names "$file" "$mode")
+  require_check_names "$names" "$mode"
+  toolchain=$(resolve_toolchain "$root" "$file")
+  steps_begin "$root" check
+  run_checks "$file" "$toolchain" "$names"
+  if printf '%s\n' "$names" | grep -qx stubs; then step_stubs "$file" "" 0; fi
+
+  local result="PASS"
+  [ "${#STEP_FAILED[@]}" -eq 0 ] || result="FAIL"
+  printf '{"result":"%s","mode":"%s","toolchain":"%s","steps":%s,"failed":%s,"logs":".llm/check"}\n' \
+    "$result" "$mode" "$(json_escape "$toolchain")" "$STEP_TOTAL" "$(failed_json)"
+  [ "$result" = "PASS" ]
+}
+
+# Runs the demo of every finished slice plus the current one (all, at release).
+run_demos() {
+  local current="$1" release="$2" limit="$3" smoke="$4"
+  local records="" id status domain demo name seen=$'\n'"$4"$'\n'
+  [ ! -f "$ROOT_DIR/.llm/tasks.md" ] || records=$(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  if [ "$release" -eq 1 ] && [ -z "$records" ]; then
+    step_fail tasks "no structured tasks in .llm/tasks.md; nothing to release"
+    return 0
+  fi
+  while IFS=$'\x01' read -r id _ _ _ _ status domain demo _; do
+    [ -n "$id" ] || continue
+    if [ "$release" -eq 1 ] && [ "$status" != "done" ]; then
+      step_fail "task-${id//[^A-Za-z0-9._-]/-}" "task ${id} is not done (status: ${status})"
+      continue
+    fi
+    [ "$status" = "done" ] || [ "$id" = "$current" ] || continue
+    [ "$domain" != "infrastructure" ] || continue  # infra tasks have no RUN phase
+    demo=$(yaml_scalar "$demo")
+    name="demo-${id//[^A-Za-z0-9._-]/-}"
+    if [ -z "$demo" ]; then
+      if [ "$release" -eq 1 ] || [ "$id" = "$current" ]; then
+        step_fail "$name" "task ${id} has no demo: command in .llm/tasks.md"
+      else
+        echo "NOTE  finished task ${id} has no demo: command" >&2
+      fi
+      continue
+    fi
+    case "$seen" in *$'\n'"$demo"$'\n'*) continue ;; esac
+    seen+="$demo"$'\n'
+    step_command "$name" "$demo" "$limit"
+  done <<< "$records"
+}
+
+cmd_run() {
+  local release=0 pipeline=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --release) release=1; shift ;;
+      --pipeline) pipeline="$2"; shift 2 ;;
+      *) die "run: unknown argument $1" ;;
+    esac
+  done
+  local root file resolved name="" state_file="" block current_phase="" task=""
+  root="$(repo_root)"
+  file="$root/.tech-decisions.yml"
+
+  if [ "$release" -eq 0 ]; then
+    if [ -n "$pipeline" ]; then
+      resolved=$(resolve_named_pipeline "$pipeline")
+    else
+      resolved=$(resolve_active_pipeline)
+    fi
+    name="${resolved%% *}"; state_file="${resolved#* }"
+    [ -f "$state_file" ] || die "no state file for ${name}; run 'init' first"
+    block=$(pl_pipeline_block "$(pipelines_file)" "$name")
+    current_phase=$(state_get_field "$state_file" "Current Phase")
+    [ "$(pl_phase_scalar "$(pl_phase_block "$block" "$current_phase")" agent)" = "engine" ] \
+      || die "run: ${current_phase} is not an engine phase; run 'next' to see what is due"
+    task=$(state_get_field "$state_file" "Task")
+  fi
+
+  local smoke not_runnable limit gate_json
+  smoke=$(tech_value "$file" run smoke) || smoke=""
+  not_runnable=$(tech_value "$file" run not_runnable) || not_runnable=""
+  limit=$(tech_value "$file" run timeout_seconds) || limit=""
+  [ -n "$limit" ] || limit=300
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || die "run: run.timeout_seconds must be a whole number of seconds"
+  [ -z "$smoke" ] || [ -z "$not_runnable" ] || die "run: set run.smoke or run.not_runnable in .tech-decisions.yml, not both"
+  if [ -z "$smoke" ] && [ -z "$not_runnable" ]; then
+    [ "$release" -eq 0 ] || die "run: set run.smoke, or run.not_runnable with a reason, in .tech-decisions.yml"
+    ENGINE_GATE=1
+    gate_json=$(cmd_gate --pipeline "$name" --phase "$current_phase" --verdict BLOCKED)
+    printf '%s,"reason":"run-not-configured","steps":0,"failed":[]}\n' "${gate_json%\}}"
+    return 1
+  fi
+
+  local names
+  names=$(check_names "$file" full)
+  require_check_names "$names" full
+  steps_begin "$root" run
+  run_checks "$file" "$(resolve_toolchain "$root" "$file")" "$names"
+  step_stubs "$file" "$task" "$release"
+  if [ -n "$smoke" ]; then
+    step_command smoke "$smoke" "$limit"
+  else
+    echo "NOTE  smoke not run: ${not_runnable}" >&2
+  fi
+  run_demos "$task" "$release" "$limit" "$smoke"
+
+  local verdict="PASS"
+  [ "${#STEP_FAILED[@]}" -eq 0 ] || verdict="FAIL"
+  if [ "$release" -eq 1 ]; then
+    printf '{"result":"%s","mode":"release","steps":%s,"failed":%s,"logs":".llm/run"}\n' \
+      "$verdict" "$STEP_TOTAL" "$(failed_json)"
+  else
+    ENGINE_GATE=1
+    gate_json=$(cmd_gate --pipeline "$name" --phase "$current_phase" --verdict "$verdict")
+    local summary="${STEP_TOTAL} steps, ${#STEP_FAILED[@]} failed"
+    [ "$verdict" = "PASS" ] || summary+=" (${STEP_FAILED[*]})"
+    [ -n "$smoke" ] || summary+=", smoke skipped (run.not_runnable)"
+    summary+=", at $(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unborn)"
+    state_append_existing_work "$state_file" "${current_phase}: ${summary}; logs in .llm/run"
+    printf '%s,"steps":%s,"failed":%s,"logs":".llm/run"}\n' "${gate_json%\}}" "$STEP_TOTAL" "$(failed_json)"
+  fi
+  [ "$verdict" = "PASS" ]
+}
