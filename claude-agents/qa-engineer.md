@@ -124,6 +124,8 @@ For every surviving mutant, identify the pattern and write a targeted kill test 
 | Side-effect call removed | Side effect not verified bidirectionally | Add "was it called?" and "was it not called when it shouldn't be?" tests |
 | Error variant swapped | Variant not discriminated | Assert the specific variant, not just `is_err()` |
 
+**Don't buy score with brittle tests.** Extend or parameterise an existing test before adding a new one. If the only way to kill a mutant is to pin message wording, a display name, call order or a no-op setting, and no assertion makes that a contract, don't write the test: exclude that whole class of mutant in the mutation tool's configuration, with a reason, and list the exclusion in your report. Never exclude a mutant in a safety-critical module, or one that changes behaviour an assertion covers.
+
 For each survivor, document it before writing the kill test:
 
 ```markdown

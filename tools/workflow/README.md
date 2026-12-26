@@ -226,9 +226,11 @@ Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any pha
 1. every check in `checks.full`, plus the stub scan, which also rejects stubs owned by the
    current task
 2. the external-claims check, if there are any claims (see [External claims](#external-claims))
-3. `run.smoke`, which must start the application with production-like configuration, exercise
+3. the security-controls check, if `docs/spec/security-controls.md` has `CTRL-` rows (see
+   [checklists.md](checklists.md))
+4. `run.smoke`, which must start the application with production-like configuration, exercise
    it, stop it, and exit non-zero on any failure
-4. the `demo:` command of every finished task in `.llm/tasks.md`, and of the current one
+5. the `demo:` command of every finished task in `.llm/tasks.md`, and of the current one
 
 ```json
 {"result": "ADVANCE", "nextPhase": "VERIFY", "onPass": null, "steps": 9, "failed": [], "assumed": ["EXT-0002"], "logs": ".llm/run"}
@@ -242,7 +244,8 @@ Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any pha
   one are only noted, so plans made before this field existed can continue.
 - Smoke and demo commands are stopped, and fail, after `run.timeout_seconds` (default 300).
 - `--release` needs no active task. It runs all of the above for the whole plan, and also fails
-  if any task isn't `done`, any non-infrastructure task has no demo, or any stub remains.
+  if any task isn't `done`, any non-infrastructure task has no demo, any stub remains, or any
+  security control is missing or still `planned`.
 
 ### `complete --task <id> [--pipeline <name>]`
 
@@ -397,8 +400,8 @@ PR for a human to judge.
 The engine checks that the record is complete, **not that the claim is true**. That is the job
 of the Tester, the Coder and the Verifier, who each read the source themselves.
 
-A commit that only touches `assumptions.md` doesn't make the spec review stale, because claims
-are updated while a task is running.
+A commit that only touches `assumptions.md` or `security-controls.md` doesn't make the spec
+review stale, because agents update both while a task is running.
 
 ## State file
 

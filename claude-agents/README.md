@@ -106,3 +106,16 @@ flowchart TD
   blocks).
 - **Conductor** is one agent (`conductor.md`) driving both pipelines — it appears twice in
   the diagram (once per subgraph) purely for layout clarity, not because it's two agents.
+
+## Review models
+
+A model that reviews its own family's work tends to share its blind spots.
+
+- **Copilot**: the Security Reviewer and Design Reviewer name a model from another vendor in
+  their `model:` line (`agents/security-reviewer.agent.md`, `agents/design-reviewer.agent.md`).
+  Change it if your plan doesn't offer that model. Use one name, not a list: VS Code accepts a
+  list, but there is an open report that the Copilot CLI doesn't load such agents.
+- **Claude Code**: subagents can only run on Claude models, and these files set none, so every
+  agent uses the session's model. The reviewers get their independence from working against
+  [checklists.md](../tools/workflow/checklists.md) and the system instead of the author's notes.
+  For a second opinion from another vendor, run a review with another tool on the pull request.

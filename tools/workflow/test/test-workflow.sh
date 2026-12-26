@@ -648,8 +648,9 @@ echo 'Assert.Throws<NotImplementedException>();' > "$SCR22/tests/a.cs"
 out=$(wf "$SCR22" run); code=$?
 assert_eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" "$code $(json_field "$out" result)"
 out=$(wf "$SCR22" run --release)
-assert_contains "114 release fails on the stub and on open tasks" "$out" '"failed":["stubs","task-s2","task-s3"]'
+assert_contains "114 release fails on the stub and on open tasks" "$out" '"failed":["stubs","security-controls","task-s2","task-s3"]'
 rm "$SCR22/src/a.cs"
+echo '| CTRL-01 | Deny by default | implemented | src/auth.cs |' > "$SCR22/docs/spec/security-controls.md"
 sed -i 's/^status: ready/status: done/' "$SCR22/.llm/tasks.md"
 out=$(wf "$SCR22" run --release); code=$?
 assert_eq "115 release passes with every task done and no stubs" "0 PASS" "$code $(json_field "$out" result)"
@@ -730,6 +731,32 @@ touch -d '2020-01-01' "$SCR28/.llm/spec-review/2020-01-01-x.md"
 echo x > "$SCR28/docs/spec/architecture.md"
 (cd "$SCR28" && git add docs && git commit -qm spec)
 assert_contains "133 any other spec change still does" "$(wf "$SCR28" next)" '"phase":"SPEC_REVIEW_GATE"'
+
+echo
+echo "Tier 11 - security controls"
+
+control() { printf '| ID | Control | Status | Evidence |\n|---|---|---|---|\n| CTRL-01 | Deny by default | %s | %s |\n' "$2" "$3" > "$1/docs/spec/security-controls.md"; }
+SCR29="$(mktemp -d)"; new_scratch "$SCR29"
+at_run "$SCR29" s1
+task_file "$SCR29" ready "git --version" "git --version"
+control "$SCR29" "planned (#11)" ""
+out=$(wf "$SCR29" run)
+assert_contains "134 a control planned for the task being finished fails RUN" "$out" '"failed":["security-controls"]'
+control "$SCR29" "planned (s2)" ""
+out=$(wf "$SCR29" run)
+assert_contains "135 a control that names a task id instead of an issue fails RUN" "$out" '"failed":["security-controls"]'
+control "$SCR29" implemented ""
+out=$(wf "$SCR29" run)
+assert_contains "136 implemented without evidence fails RUN" "$out" '"failed":["security-controls"]'
+control "$SCR29" missing "nothing"
+out=$(wf "$SCR29" run)
+assert_contains "137 a missing control fails RUN" "$out" '"failed":["security-controls"]'
+assert_contains "138 the log names the control" "$(cat "$SCR29/.llm/run/security-controls.log")" "CTRL-01: status 'missing'"
+control "$SCR29" "planned (#12)" ""
+out=$(wf "$SCR29" run --release)
+assert_contains "139 a planned control fails a release" "$out" '"failed":["security-controls",'
+out=$(wf "$SCR29" run); code=$?
+assert_eq "140 a control planned for an open task passes RUN" "0 ADVANCE" "$code $(json_field "$out" result)"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

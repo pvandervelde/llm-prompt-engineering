@@ -146,6 +146,17 @@ A mock encodes a belief about the real system. Before writing a test that touche
 
 For every external interface (repository, hasher, store), write contract tests that any concrete implementation must satisfy
 
+### 8a. **Keep the Suite Cheap to Change**
+
+A test should break when behaviour breaks, and at no other time.
+
+- **Assert on behaviour**: results, state, error types and error codes. Assert on message text, log wording or display names only when that text is itself the contract.
+- **One behaviour, one test.** Use a parameterised or property test for variations. Don't copy a test to change one value.
+- **Build test data in one place.** Use the repo's shared builders and fixtures, and extend them. A test should show only the values that matter to it.
+- **Don't pin implementation**: call order, private structure, or how often a collaborator was called, unless that is the contract (such as "charged exactly once").
+- **No sleeps or real clocks.** Control time, randomness and concurrency explicitly.
+- **Test the system's edges too**: for each answer in `docs/spec/cross-cutting.md` this task touches, write a test at the level where it can fail. A race needs two callers; a tenant boundary needs two tenants.
+
 ### 9. **Verify Test Quality**
 
 Before committing, review your test suite:
@@ -159,6 +170,8 @@ Before committing, review your test suite:
 - [ ] Tests use the public API only — no internal state access
 - [ ] Every external behaviour a test relies on has an `EXT-NNNN` claim, checked at its source or reported as `assumed`
 - [ ] Tests of external calls check the request, including defaults we depend on
+- [ ] No test depends on message wording, call order or timing unless that is the contract
+- [ ] Near-identical tests are merged into parameterised or property tests
 - [ ] Mocks are minimal — only mock what the unit under test actually depends on
 - [ ] Tests are independent — no shared mutable state between tests
 - [ ] Property tests cover all state machine invariants

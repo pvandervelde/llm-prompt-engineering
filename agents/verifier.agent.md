@@ -196,6 +196,14 @@ Do this from the diff, not from the earlier agents' notes: they may share one mi
 
 If a source can't be reached, report that claim as not rechecked.
 
+### 4c. **Check the Cross-Cutting Answers**
+
+Read `docs/spec/cross-cutting.md`. For each answer this diff touches (it stores something, adds an endpoint, input or outbound call, or can run twice at once), confirm the code does what the answer says and a test would fail if it didn't.
+
+* Code that contradicts an answer → **Critical**
+* A new concern the answers don't cover, or one marked "Not applicable" that now applies → **Critical**
+* An answer with no test for the part this diff touches → **Major**
+
 ### 5. **Identify Cleanup & Architectural Opportunities**
 
 Scan for dead code (unreferenced functions, types, constants), obsolete pre-existing code not removed, duplicate types for merging, architectural pattern divergences, repeated logic suggesting missing abstractions, stale documentation, and performance regression signals (removed caches, sync calls in async paths, O(n²) replacing O(n)). Report as `[SUGGESTION]` or `[MINOR]` in `.llm/spec-feedback.md`; they improve maintainability but are not blockers.

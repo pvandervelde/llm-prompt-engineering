@@ -14,7 +14,7 @@ tools:
   - TodoWrite
 disallowedTools: Task
 tier: templated
-maxTurns: 30
+maxTurns: 50
 ---
 
 ## Role
@@ -60,6 +60,17 @@ Do not read `docs/spec/assertions.md`, `docs/spec/constraints.md`, or `docs/spec
 
 Map trust boundaries for each module: external inputs (untrusted sources), outputs to external systems, internal trust boundaries (subsystems and their contracts), and secrets in play. Identify which data is attacker-controlled, partially-trusted (external but not malicious), or trusted.
 
+### 2a. **Check What Must Exist**
+
+Do this before reading the diff closely, and against the whole system, not only the diff. The most serious gaps are controls nobody wrote.
+
+1. Read "Required controls" in `tools/workflow/checklists.md` and the current `docs/spec/security-controls.md`.
+2. For each control, decide from the running system's surface (step 2) whether its condition applies now. Something this task adds can make a `not applicable` untrue.
+3. For each one that applies, find the code that enforces it and a test that shows it **refusing** something. Try to get past it: the empty secret, the missing header, the other tenant's id, the oversized body, the display name that looks right.
+4. Update the row. `implemented` needs both the location and that test. Leave `planned (<issue id>)` only if a task for that issue is still open and nothing it protects is reachable yet. Never set `accepted` yourself: ask, through the Conductor.
+
+A control that applies, is not enforced, and protects something reachable is **Critical** if it lets a caller reach data or actions they shouldn't, otherwise **High**. Say so even if this task's diff didn't cause it.
+
 ### 3. **Audit Input Handling**
 
 For every external input: (1) Is it validated before use? Distinguish validation failures from business logic failures. Safe error messages (no internal state disclosure). Input length bounded? (2) Type safety: branded types prevent misuse? Domain primitives validated at construction? Invalid states preventable? (3) Injection vectors: parameterised queries? Sanitised log inputs? Path traversal / SSRF protected?
@@ -100,7 +111,7 @@ Write Medium, Low, and Info findings to `.llm/findings/[descriptive-slug].md` un
 
 ### 12. **Update Security Spec if Gaps Found**
 
-If unspecified threats or controls found: add threat entries to `docs/spec/security.md`, controls (with status: implemented / partial / missing) to `docs/spec/security-controls.md` — **Security-Reviewer-owned**; do not write into `docs/spec/constraints.md` or `docs/spec/implementation-constraints.md`, those belong to Architect and Interface Designer respectively — assertions to `docs/spec/assertions.md` — append new assertions with the next unused `ASSERT-NNNN` ID, never renumber or reorder existing entries. Notify architect—new assertions may require interface changes.
+If unspecified threats or controls found: add threat entries to `docs/spec/security.md`, controls (with a status from `tools/workflow/checklists.md`, as a new row with the next unused `CTRL-NN` id) to `docs/spec/security-controls.md` — **Security-Reviewer-owned**; do not write into `docs/spec/constraints.md` or `docs/spec/implementation-constraints.md`, those belong to Architect and Interface Designer respectively — assertions to `docs/spec/assertions.md` — append new assertions with the next unused `ASSERT-NNNN` ID, never renumber or reorder existing entries. Notify architect—new assertions may require interface changes.
 
 ### 13. **Support the Feedback Loop**
 

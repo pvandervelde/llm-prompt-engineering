@@ -267,6 +267,43 @@ function Invoke-ClaimStep {
     Add-StepResult -Name "external-claims" -ExitCode $(if ($problems.Count -gt 0) { 1 } else { 0 })
 }
 
+# Checks the CTRL-* rows of docs/spec/security-controls.md; the statuses are
+# defined in tools/workflow/checklists.md.
+function Invoke-ControlStep {
+    param([string]$CurrentTask, [bool]$Release)
+    $path = Join-Path $script:StepRoot "docs/spec/security-controls.md"
+    $rows = @()
+    if (Test-Path $path) { $rows = @(Get-Content $path | Where-Object { $_ -cmatch '^\| *CTRL-' }) }
+    if ($rows.Count -eq 0) {
+        if ($Release) { Add-StepFailure "security-controls" "no CTRL- rows in docs/spec/security-controls.md; see tools/workflow/checklists.md" }
+        return
+    }
+    $records = @(Get-TaskRecords -Root $script:StepRoot)
+    $issues = Get-IssueState $CurrentTask
+
+    $problems = @(); $ids = @()
+    foreach ($row in $rows) {
+        $cells = @($row -split '\|' | ForEach-Object { $_.Trim() }) + @("", "", "", "")
+        $id = $cells[1]; $status = $cells[3]; $evidence = $cells[4]
+        $why = ""
+        if ($ids -ccontains $id) { $why = "duplicate id" }
+        elseif (@("implemented", "not applicable", "accepted") -ccontains $status) {
+            if (-not $evidence) { $why = "'$status' needs evidence or a reason" }
+        }
+        elseif ($status -cmatch '^planned \((.*)\)$') {
+            $owner = $Matches[1]
+            if ($Release) { $why = "still planned at release" }
+            elseif ($issues.Finished -ccontains $owner) { $why = "still planned, but the work for issue $owner is finished" }
+            elseif ($records.Count -gt 0 -and $issues.Known -cnotcontains $owner) { $why = "planned, but no task in .llm/tasks.md has issue $owner" }
+        }
+        else { $why = "status '$status' is not implemented, planned (<issue id>), not applicable or accepted" }
+        $ids += $id
+        if ($why) { $problems += "${id}: $why" }
+    }
+    Set-Content -Path (Join-Path $script:StepLogDir "security-controls.log") -Value $problems
+    Add-StepResult -Name "security-controls" -ExitCode $(if ($problems.Count -gt 0) { 1 } else { 0 })
+}
+
 # ---- commands --------------------------------------------------------------
 
 # Check names for fast|full. Names become log file names, so anything but a
@@ -392,6 +429,7 @@ function Invoke-Run {
     Invoke-CheckSteps -TechFile $techFile -Toolchain (Resolve-Toolchain -Root $root -Path $techFile) -Names $names
     Invoke-StubStep -TechFile $techFile -CurrentTask $task -Release $release
     Invoke-ClaimStep -CurrentTask $task
+    Invoke-ControlStep -CurrentTask $task -Release $release
     if ($smoke) { Invoke-StepCommand -Name "smoke" -CommandLine $smoke -Limit $limit }
     else { Write-Note "NOTE  smoke not run: $notRunnable" }
     Invoke-DemoSteps -CurrentTask $task -Release $release -Limit $limit -Smoke $smoke
