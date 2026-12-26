@@ -6,7 +6,7 @@
 # workflow/README.md for the full schema reference.
 #
 # Scope note: this covers only the TDD execution pipelines the Conductor actually
-# orchestrates (RED..VERIFY / IMPLEMENT..VERIFY). The upstream spec-authoring chain
+# orchestrates (RED..RUN..VERIFY / IMPLEMENT..VERIFY). The upstream spec-authoring chain
 # (Architect -> Interface Designer -> Design Reviewer -> Doc Writer(DRAFT)/Task
 # Planner) has no single orchestrating agent today and is out of scope until one
 # takes it over (tracked separately).
@@ -74,6 +74,12 @@ pipelines:
         agent: "Doc Writer"
         advance: auto
         skipOnTier: [minimal]
+
+      # Run by `workflow run`, not by an agent: its exit codes are the verdict,
+      # and `workflow gate` refuses this phase. Never add skipOnTier here.
+      - id: RUN
+        agent: "engine"
+        advance: auto
 
       - id: VERIFY
         agent: "Verifier"

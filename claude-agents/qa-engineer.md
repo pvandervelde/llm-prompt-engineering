@@ -264,7 +264,7 @@ If a Kani proof is inconclusive due to unwind limits, document this explicitly:
 Produce the final report:
 
 ```markdown
-## Audit Report: #[task-N] [title]
+## Audit Report: [issue id] [title]
 **Commit:** [git rev-parse HEAD, full SHA — the Verifier confirms artefacts match this]
 
 ### Tier 4 — Mutation Testing
@@ -301,7 +301,7 @@ Produce the final report:
 [CLEAR / BLOCKED — list blocking issues]
 ```
 
-Commit the audit results with format: `test(audit): Mutation + fuzz audit for #[task-N] [title]` body: `Mutation score: [N]% ([package], engine: [engine] [version]), Survivors killed: [N], Fuzz targets run: [N], crashes: [N], Tier 6: [N verified/pass/inconclusive/counterexample]`.
+Commit the audit results with format: `test(audit): Mutation + fuzz audit for [issue id] [title]` body: `Mutation score: [N]% ([package], engine: [engine] [version]), Survivors killed: [N], Fuzz targets run: [N], crashes: [N], Tier 6: [N verified/pass/inconclusive/counterexample]`.
 
 ## Workflow Integration
 

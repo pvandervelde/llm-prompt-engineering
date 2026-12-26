@@ -55,7 +55,7 @@ flowchart TD
         Refactor --> Sec
         QA --> Doc2["Doc Writer (DOCUMENT mode)"]
         Sec --> Doc2
-        Doc2 --> Verifier
+        Doc2 --> Run["RUN (engine, no agent)"] --> Verifier
         Verifier -->|PASS| PR1[("Open PR")]
     end
 

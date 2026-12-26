@@ -112,6 +112,15 @@ Do not trust the claimed scores in `## Existing Work`. Read the referenced artef
 
 Apply linters and formatting checks. Verify: code adheres to Rules & Tips and project standards; all new paths have test coverage; no unsafe or ad hoc patterns; code is modular and consistent; no dead/unreferenced code, unused imports, or unreachable branches; no duplicate types; no TODO/FIXME/HACK markers in completed task paths; obsolete pre-existing code removed (flag **Major** if old code coexists with replacement).
 
+### 2b. **Check the RUN Evidence** (software pipeline)
+
+The engine, not an agent, ran the checks, the smoke command and the demos before you. Read `.llm/run/*.log` and confirm:
+
+* `## Existing Work` has a `RUN` entry with 0 failed for the current `HEAD`. If commits followed it, the evidence is stale → **Critical**.
+* The smoke command and this task's `demo` really exercise the application. A command that passes without starting it (`true`, a build, a version check) → **Critical**.
+* Any check, CI job, smoke command or demo this diff adds or changes was shown to fail on a broken input. No evidence of that → **Major**.
+* A "smoke skipped (run.not_runnable)" note fits what the repo is. An application marked not runnable → **Critical**.
+
 ### 3. **Check Task Completion**
 
 For each `[x]` task in `./.llm/tasks.md`: confirm implementation exists on branch, meets intent from Notes, and subtasks are not skipped. Flag tasks that are checked off but not implemented, implemented incorrectly, or missing required test/logging/error handling/docs per spec.
