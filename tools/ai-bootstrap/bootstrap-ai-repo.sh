@@ -475,7 +475,7 @@ toolchains:
 # What \`workflow check\` runs, by toolchain key (see tools/workflow/README.md).
 # CI should call \`./tools/workflow/workflow.sh check\` rather than repeat these.
 # A listed name whose command is null fails: remove the name instead.
-# \`stubs\` is built in: every stub must carry STUB(<task id>).
+# \`stubs\` is built in: every stub must carry STUB(<issue id>).
 checks:
   fast: [format_check, build]
   full: [format_check, lint, build, test, stubs]

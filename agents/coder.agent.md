@@ -117,12 +117,12 @@ Before writing any code, identify implementation choices that have significant o
 
 ### 5. **Design Phase - Implement Type Definitions**
 
-**Important: Implement exactly what the task specifies, even if it seems redundant or non-MVP. Planning has already determined this is needed.**
+**Important: Implement exactly what the task specifies, even if it seems redundant or not part of the TVP. Planning has already determined this is needed.**
 
 * **Use the exact types from the interface specification** (or component spec if Domain is Frontend)
 * If stub files exist, work from those stubs
 * If types are defined but function bodies are empty, keep them empty for now
-* Mark any placeholder body `STUB(<task id>)` in a comment on the same line or the line above. A stub owned by this task must be gone before you finish; leave one behind only for a later task that exists in `.llm/tasks.md`. The same applies to fakes and hardcoded results on a production path
+* Mark any placeholder body `STUB(<issue id>)` in a comment on the same line or the line above. A stub owned by this task must be gone before you finish; leave one behind only for a later task in `.llm/tasks.md`, and name that task's `issue`. The same applies to fakes and hardcoded results on a production path
 * **Verify types match interface spec exactly** - don't improvise
 * **Reuse types from shared registry** - don't duplicate
 * Focus on the API contract defined in the interface spec
@@ -210,7 +210,7 @@ If not connected: add wiring/registration in same commit. Include location and r
 
 Commit implementation code (function bodies) with format: `Implement <feature> (auto via agent)`. Never include task numbers.
 
-Commit message format: `<type>(<scope>): <subject>` with body explaining why, alternatives considered, and references (ADR-NNNN or issue #NNN). .githooks/commit-msg enforces: minimum 15 chars, specific (not vague), ADR refs for infra/schema changes.
+Commit message format: `<type>(<scope>): <subject>` with body explaining why, alternatives considered, and references (ADR-NNNN, or the task's issue as its tracker writes it, such as #123 or PROJ-45). Never put a task id from `.llm/tasks.md` in a commit message, code or any other committed file: that file isn't in Git. .githooks/commit-msg enforces: minimum 15 chars, specific (not vague), ADR refs for infra/schema changes.
 
 ### 11. **Update Shared Type Registry and Catalog**
 

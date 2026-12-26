@@ -351,6 +351,7 @@ New-Scratch $scr9
 ```yaml
 id: "1.0"
 title: "Core shared types"
+issue: "#7"
 deps: []
 criticality: domain_logic
 specRefs: []
@@ -372,7 +373,7 @@ domain: backend
 '@ | Set-Content (Join-Path $scr9 ".llm/tasks.md")
 
 $r = Invoke-Wf $scr9 @("tasks", "next")
-Assert-Contains "49 tasks next returns the task with no unmet deps first" $r.Output '"id":"1.0"'
+Assert-Eq "49 tasks next returns the task with no unmet deps first, with its issue" "1.0 #7" "$(Get-JsonField $r.Output "id") $(Get-JsonField $r.Output "issue")"
 
 function Set-FirstReadyDone([string]$Dir) {
     $path = Join-Path $Dir ".llm/tasks.md"
@@ -606,7 +607,7 @@ function Set-TaskFile([string]$Dir, [string]$Status1, [string]$Demo1, [string]$D
     foreach ($n in 1, 2) {
         $status = if ($n -eq 1) { $Status1 } else { "ready" }
         $demo = if ($n -eq 1) { $Demo1 } else { $Demo2 }
-        $out += "- [ ] s$n Slice", "", '```yaml', "id: `"s$n`"", 'title: "Slice"', "deps: []", "status: $status", "domain: backend"
+        $out += "- [ ] s$n Slice", "", '```yaml', "id: `"s$n`"", "issue: `"#1$n`"", 'title: "Slice"', "deps: []", "status: $status", "domain: backend"
         if ($demo) { $out += "demo: `"$demo`"" }
         $out += '```', ""
     }
@@ -683,15 +684,15 @@ New-Item -ItemType Directory "$scr22/src", "$scr22/tests" | Out-Null
 'throw new NotImplementedException();' | Set-Content "$scr22/src/a.cs"
 $r = Invoke-Wf $scr22 @("run")
 Assert-Contains "109 a stub with no owner fails RUN" $r.Output '"failed":["stubs"]'
-Assert-Contains "110 the stub log gives the location" (Get-Content "$scr22/.llm/run/stubs.log" -Raw) "src/a.cs:1: no owning task"
-'throw new NotImplementedException(); // STUB(s2)' | Set-Content "$scr22/src/a.cs"
+Assert-Contains "110 the stub log gives the location" (Get-Content "$scr22/.llm/run/stubs.log" -Raw) "src/a.cs:1: no owner"
+'throw new NotImplementedException(); // STUB(#12)' | Set-Content "$scr22/src/a.cs"
 $r = Invoke-Wf $scr22 @("run")
 Assert-Contains "111 a stub owned by the task being finished fails RUN" $r.Output '"failed":["stubs"]'
-'throw new NotImplementedException(); // STUB(s9)' | Set-Content "$scr22/src/a.cs"
+'throw new NotImplementedException(); // STUB(s2)' | Set-Content "$scr22/src/a.cs"
 $r = Invoke-Wf $scr22 @("run")
-Assert-Contains "112 a stub owned by an unknown task fails RUN" $r.Output '"failed":["stubs"]'
-'// STUB(s3): returned later', 'throw new NotImplementedException();' | Set-Content "$scr22/src/a.cs"
-'- [ ] s3 Later', '', '```yaml', 'id: "s3"', 'title: "Later"', 'deps: []', 'status: ready', 'domain: backend', 'demo: "git --version"', '```' | Add-Content "$scr22/.llm/tasks.md"
+Assert-Contains "112 a stub that names a task id instead of an issue fails RUN" $r.Output '"failed":["stubs"]'
+'// STUB(PROJ-13): returned later', 'throw new NotImplementedException();' | Set-Content "$scr22/src/a.cs"
+'- [ ] s3 Later', '', '```yaml', 'id: "s3"', 'title: "Later"', 'issue: PROJ-13', 'deps: []', 'status: ready', 'domain: backend', 'demo: "git --version"', '```' | Add-Content "$scr22/.llm/tasks.md"
 'Assert.Throws<NotImplementedException>();' | Set-Content "$scr22/tests/a.cs"
 $r = Invoke-Wf $scr22 @("run")
 Assert-Eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" (Get-Fields $r @("result"))

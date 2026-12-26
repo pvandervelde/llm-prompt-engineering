@@ -115,6 +115,7 @@ Provide your findings in this structured format:
 ### Task Details
 ```
 Task ID: [if available]
+Issue ID: [from the issue tracker; use this one, never the task ID, in anything committed]
 Title: [task title]
 Description: [complete task description]
 Priority: [priority level]
@@ -200,7 +201,7 @@ After gathering all context, create a detailed implementation plan following TDD
 3. [Test scenario covering edge case]
 4. [Test scenario covering error condition]
 
-**First Commit:** "[Task ID] Add types, docs, and tests for [feature] (auto via agent)"
+**First Commit:** "[Issue ID] Add types, docs, and tests for [feature] (auto via agent)"
 
 ### Phase 2: Implementation
 **Functions/Methods to Implement:**
@@ -216,7 +217,7 @@ After gathering all context, create a detailed implementation plan following TDD
 - [Pattern from constraints.md or Rules & Tips]
 - [Pattern from constraints.md or Rules & Tips]
 
-**Second Commit:** "[Task ID] Implement [feature] (auto via agent)"
+**Second Commit:** "[Issue ID] Implement [feature] (auto via agent)"
 
 ### Phase 3: Validation
 **Validation Steps:**

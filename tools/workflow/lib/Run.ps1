@@ -149,14 +149,25 @@ function Start-Steps {
 
 # ---- stub scan -------------------------------------------------------------
 
+# Files in git name work by its issue, never by its task id: .llm/tasks.md isn't
+# in git, so nobody else could look the task up. An issue is finished when its
+# last task is; the current task counts as finished.
+function Get-IssueState {
+    param([string]$CurrentTask)
+    $records = @(Get-TaskRecords -Root $script:StepRoot | Where-Object { $_.issue })
+    $open = @($records | Where-Object { $_.status -cne "done" -and $_.id -cne $CurrentTask } | ForEach-Object { $_.issue })
+    $known = @($records | ForEach-Object { $_.issue })
+    return @{ Known = $known; Finished = @($known | Where-Object { $open -cnotcontains $_ }) }
+}
+
 function Get-StubOwner {
     param([string]$Text)
     if ($Text -cmatch '.*STUB\(([^)]*)\)') { return $Matches[1] }
     return ""
 }
 
-# Every stub must carry STUB(<task id>) on its own line or the line above, and
-# that task must exist and still be open. With -Release no stub may remain.
+# Every stub must carry STUB(<issue id>) on its own line or the line above, and
+# a task for that issue must still be open. With -Release no stub may remain.
 function Invoke-StubStep {
     param([string]$TechFile, [string]$CurrentTask, [bool]$Release)
     $patterns = Get-TechValue -Path $TechFile -Block "stubs" -Key "patterns"
@@ -178,10 +189,8 @@ function Invoke-StubStep {
         return
     }
 
-    $records = Get-TaskRecords -Root $script:StepRoot
-    $finished = @($records | Where-Object { $_.status -eq "done" } | ForEach-Object { $_.id })
-    if ($CurrentTask) { $finished += $CurrentTask }
-    $known = @($records | ForEach-Object { $_.id })
+    $records = @(Get-TaskRecords -Root $script:StepRoot)
+    $issues = Get-IssueState $CurrentTask
     $problems = @()
     foreach ($hit in $output) {
         if ($hit -notmatch '^([^:]+):(\d+):(.*)$') { continue }
@@ -192,9 +201,9 @@ function Invoke-StubStep {
         }
         $why = ""
         if ($Release) { $why = "stub remains at release" }
-        elseif (-not $owner -or $owner -eq "unassigned") { $why = "no owning task; mark it STUB(<task id>)" }
-        elseif ($finished -contains $owner) { $why = "its task $owner is finished" }
-        elseif ($known.Count -gt 0 -and $known -notcontains $owner) { $why = "unknown task $owner" }
+        elseif (-not $owner -or $owner -eq "unassigned") { $why = "no owner; mark it STUB(<issue id>)" }
+        elseif ($issues.Finished -ccontains $owner) { $why = "the work for issue $owner is finished" }
+        elseif ($records.Count -gt 0 -and $issues.Known -cnotcontains $owner) { $why = "no task in .llm/tasks.md has issue $owner" }
         if ($why) { $problems += "${path}:${number}: $why" }
     }
     Set-Content -Path $log -Value $problems

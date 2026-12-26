@@ -143,9 +143,25 @@ failed_json() {
 
 # ---- stub scan -------------------------------------------------------------
 
+# Files in git name work by its issue, never by its task id: .llm/tasks.md isn't
+# in git, so nobody else could look the task up. Sets ISSUES_KNOWN and
+# ISSUES_FINISHED, padded with spaces. An issue is finished when its last task
+# is; <current task> counts as finished.
+load_issues() {
+  local current="$1" id status issue open=" "
+  ISSUES_KNOWN=" "; ISSUES_FINISHED=" "
+  [ -f "$ROOT_DIR/.llm/tasks.md" ] || return 0
+  while IFS=$'\x01' read -r id _ _ _ _ status _ _ issue; do
+    [ -n "$issue" ] || continue
+    ISSUES_KNOWN+="$issue "
+    [ "$status" = "done" ] || [ "$id" = "$current" ] || open+="$issue "
+  done < <(tasks_records "$ROOT_DIR/.llm/tasks.md")
+  for issue in $ISSUES_KNOWN; do [[ "$open" == *" $issue "* ]] || ISSUES_FINISHED+="$issue "; done
+}
+
 # step_stubs <tech file> <current task or empty> <release 0|1>
-# Every stub must carry STUB(<task id>) on its own line or the line above, and
-# that task must exist and still be open. With release=1 no stub may remain.
+# Every stub must carry STUB(<issue id>) on its own line or the line above, and
+# a task for that issue must still be open. With release=1 no stub may remain.
 step_stubs() {
   local file="$1" current="$2" release="$3"
   local log="$STEP_LOG_DIR/stubs.log" patterns excludes specs=() item hits rc=0 bad=0
@@ -165,14 +181,9 @@ step_stubs() {
     return 0
   fi
 
-  local records="" ids=" " done_ids=" " id rest status hit path line owner why
+  local records="" rest hit path line owner why
   [ ! -f "$ROOT_DIR/.llm/tasks.md" ] || records=$(tasks_records "$ROOT_DIR/.llm/tasks.md")
-  while IFS=$'\x01' read -r id _ _ _ _ status rest; do
-    [ -n "$id" ] || continue
-    ids+="$id "
-    [ "$status" != "done" ] || done_ids+="$id "
-  done <<< "$records"
-  [ -z "$current" ] || done_ids+="$current "
+  load_issues "$current"
 
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
@@ -183,9 +194,9 @@ step_stubs() {
     fi
     why=""
     if [ "$release" -eq 1 ]; then why="stub remains at release"
-    elif [ -z "$owner" ] || [ "$owner" = "unassigned" ]; then why="no owning task; mark it STUB(<task id>)"
-    elif [[ "$done_ids" == *" $owner "* ]]; then why="its task ${owner} is finished"
-    elif [ "$ids" != " " ] && [[ "$ids" != *" $owner "* ]]; then why="unknown task ${owner}"
+    elif [ -z "$owner" ] || [ "$owner" = "unassigned" ]; then why="no owner; mark it STUB(<issue id>)"
+    elif [[ "$ISSUES_FINISHED" == *" $owner "* ]]; then why="the work for issue ${owner} is finished"
+    elif [ -n "$records" ] && [[ "$ISSUES_KNOWN" != *" $owner "* ]]; then why="no task in .llm/tasks.md has issue ${owner}"
     fi
     if [ -n "$why" ]; then
       bad=1
@@ -268,7 +279,7 @@ run_demos() {
     step_fail tasks "no structured tasks in .llm/tasks.md; nothing to release"
     return 0
   fi
-  while IFS=$'\x01' read -r id _ _ _ _ status domain demo; do
+  while IFS=$'\x01' read -r id _ _ _ _ status domain demo _; do
     [ -n "$id" ] || continue
     if [ "$release" -eq 1 ] && [ "$status" != "done" ]; then
       step_fail "task-${id//[^A-Za-z0-9._-]/-}" "task ${id} is not done (status: ${status})"

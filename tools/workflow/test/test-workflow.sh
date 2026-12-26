@@ -328,6 +328,7 @@ cat > "$SCR9/.llm/tasks.md" <<'TASKS'
 ```yaml
 id: "1.0"
 title: "Core shared types"
+issue: "#7"
 deps: []
 criticality: domain_logic
 specRefs: []
@@ -349,7 +350,7 @@ domain: backend
 TASKS
 
 out=$(wf "$SCR9" tasks next)
-assert_contains "49 tasks next returns the task with no unmet deps first" "$out" '"id":"1.0"'
+assert_eq "49 tasks next returns the task with no unmet deps first, with its issue" "1.0 #7" "$(json_field "$out" id) $(json_field "$out" issue)"
 
 # Mark 1.0 done via a targeted line edit (sed -i global would touch every status: line).
 line=$(grep -n '^status: ready' "$SCR9/.llm/tasks.md" | head -1 | cut -d: -f1)
@@ -567,7 +568,7 @@ task_file() {
   : > "$1/.llm/tasks.md"
   for n in 1 2; do
     if [ "$n" = 1 ]; then status="$2"; demo="$3"; else status="ready"; demo="$4"; fi
-    printf -- '- [ ] s%s Slice\n\n```yaml\nid: "s%s"\ntitle: "Slice"\ndeps: []\nstatus: %s\ndomain: backend\n' "$n" "$n" "$status" >> "$1/.llm/tasks.md"
+    printf -- '- [ ] s%s Slice\n\n```yaml\nid: "s%s"\ntitle: "Slice"\nissue: "#1%s"\ndeps: []\nstatus: %s\ndomain: backend\n' "$n" "$n" "$n" "$status" >> "$1/.llm/tasks.md"
     [ -z "$demo" ] || printf 'demo: "%s"\n' "$demo" >> "$1/.llm/tasks.md"
     printf '```\n\n' >> "$1/.llm/tasks.md"
   done
@@ -634,15 +635,15 @@ mkdir -p "$SCR22/src" "$SCR22/tests"
 echo 'throw new NotImplementedException();' > "$SCR22/src/a.cs"
 out=$(wf "$SCR22" run)
 assert_contains "109 a stub with no owner fails RUN" "$out" '"failed":["stubs"]'
-assert_contains "110 the stub log gives the location" "$(cat "$SCR22/.llm/run/stubs.log")" "src/a.cs:1: no owning task"
-echo 'throw new NotImplementedException(); // STUB(s2)' > "$SCR22/src/a.cs"
+assert_contains "110 the stub log gives the location" "$(cat "$SCR22/.llm/run/stubs.log")" "src/a.cs:1: no owner"
+echo 'throw new NotImplementedException(); // STUB(#12)' > "$SCR22/src/a.cs"
 out=$(wf "$SCR22" run)
 assert_contains "111 a stub owned by the task being finished fails RUN" "$out" '"failed":["stubs"]'
-echo 'throw new NotImplementedException(); // STUB(s9)' > "$SCR22/src/a.cs"
+echo 'throw new NotImplementedException(); // STUB(s2)' > "$SCR22/src/a.cs"
 out=$(wf "$SCR22" run)
-assert_contains "112 a stub owned by an unknown task fails RUN" "$out" '"failed":["stubs"]'
-printf '// STUB(s3): returned later\nthrow new NotImplementedException();\n' > "$SCR22/src/a.cs"
-printf -- '- [ ] s3 Later\n\n```yaml\nid: "s3"\ntitle: "Later"\ndeps: []\nstatus: ready\ndomain: backend\ndemo: "git --version"\n```\n' >> "$SCR22/.llm/tasks.md"
+assert_contains "112 a stub that names a task id instead of an issue fails RUN" "$out" '"failed":["stubs"]'
+printf '// STUB(PROJ-13): returned later\nthrow new NotImplementedException();\n' > "$SCR22/src/a.cs"
+printf -- '- [ ] s3 Later\n\n```yaml\nid: "s3"\ntitle: "Later"\nissue: PROJ-13\ndeps: []\nstatus: ready\ndomain: backend\ndemo: "git --version"\n```\n' >> "$SCR22/.llm/tasks.md"
 echo 'Assert.Throws<NotImplementedException>();' > "$SCR22/tests/a.cs"
 out=$(wf "$SCR22" run); code=$?
 assert_eq "113 a stub owned by an open task passes (marker on the line above, tests ignored)" "0 ADVANCE" "$code $(json_field "$out" result)"

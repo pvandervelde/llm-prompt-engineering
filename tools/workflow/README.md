@@ -201,14 +201,19 @@ and CI can use the same command:
 - `stubs` is built in, see below.
 
 **Stubs.** Unfinished code (`NotImplementedException`, `todo!()`, `new Error("TODO")`, ...) must
-name the task that will finish it, on the same line or the line above. Mark fakes and hardcoded
+name the issue that will finish it, on the same line or the line above. Mark fakes and hardcoded
 results the same way:
 
 ```csharp
-throw new NotImplementedException(); // STUB(3.0): secrets come from AWS
+throw new NotImplementedException(); // STUB(#123): secrets come from AWS
 ```
 
-The check fails when a stub has no owner, or its task is finished or not in `.llm/tasks.md`. If
+The marker holds the id from your issue tracker (`#123`, `PROJ-45`), not a task id:
+`.llm/tasks.md` isn't in Git, so nobody else could look that up. Each task record links the two
+with its `issue` field.
+
+The check fails when a stub has no owner, when every task for its issue is finished, or when no
+task in `.llm/tasks.md` has that issue. If
 `.llm/tasks.md` isn't there (usual in CI), only a missing owner is reported. Override the
 search with `patterns` (one extended regex) and `exclude` (a list of globs, which replaces the
 default list of tests and docs) under `stubs:` in `.tech-decisions.yml`.
@@ -298,7 +303,7 @@ Domain types → Port interfaces → ..." prose. Returns the first task (in file
 isn't `done`/`blocked` and whose every `deps` entry is `done`:
 
 ```json
-{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend", "demo": "./scripts/demo/types.sh"}}
+{"task": {"id": "1.1", "title": "Domain types", "deps": "1.0", "criticality": "domain_logic", "specRefs": "...", "status": "ready", "domain": "backend", "demo": "./scripts/demo/types.sh", "issue": "#123"}}
 ```
 
 - `{"task": null, "reason": "all-done"}` when every task is done: time for `run --release`.

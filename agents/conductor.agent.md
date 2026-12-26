@@ -41,8 +41,13 @@ report it rather than guessing an order. Run `workflow classify --task <id>`
 or `frontend` → `--pipeline software`; `infrastructure` → `--pipeline infrastructure`.
 `ambiguous` → ask the user once which pipeline applies.
 
-Run `workflow init --task <id> --pipeline <resolved>`. If it returns `{"action":"ask",...}`,
-relay the `reason` and `currentBranch` to the user and wait — do not guess a branch
+Task ids are for `.llm/` and these commands only, because `.llm/tasks.md` isn't in Git. The
+branch name, commits, PR and every committed file use the task's `issue` instead. If it has none,
+ask the user for it.
+
+Run `workflow init --task <id> --pipeline <resolved> --slug <issue id>-<short-title>`, with the
+issue id in letters, digits and dashes only (`123-sign-in`, `PROJ-45-sign-in`). If it returns
+`{"action":"ask",...}`, relay the `reason` and `currentBranch` to the user and wait — do not guess a branch
 decision the engine declined to make. Otherwise record the returned `branch` and
 `stateFile`.
 
@@ -137,7 +142,7 @@ Loop:
    Work in the current git workspace.
 
    ## Task
-   #<id>: <title> — <full description and acceptance criteria>
+   <id>: <title> (issue: <issue id>) — <full description and acceptance criteria>
 
    ## Domain
    <frontend | backend | infrastructure, from Step 1>

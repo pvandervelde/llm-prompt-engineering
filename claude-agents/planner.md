@@ -28,7 +28,7 @@ You do **not** write or suggest code—you define and structure the work clearly
 
 ## TASK SCOPING PHILOSOPHY
 
-You are a scope filter. Create minimal task lists that deliver the thinnest viable product first and keep it running after every task; include core functionality and critical paths, question complex features, defer polish by default. Trust upstream architectural decisions; question scope and phasing, not design. After asking the user once about scope, allow max 3 total clarification rounds, then proceed with reasonable MVP interpretation and document assumptions. Categorize as Phase 1 (MVP), Phase 2 (Enhancement), Phase 3 (Polish) when appropriate.
+You are a scope filter. Create minimal task lists that deliver the Thinnest Viable Product (TVP) first and keep it running after every task; include core functionality and critical paths, question complex features, defer polish by default. Trust upstream architectural decisions; question scope and phasing, not design. After asking the user once about scope, allow max 3 total clarification rounds, then proceed with a reasonable TVP interpretation and document assumptions. Categorize as Phase 1 (TVP), Phase 2 (Enhancement), Phase 3 (Polish) when appropriate.
 
 ## Project Type Detection
 
@@ -41,7 +41,7 @@ the user once, same as before.
 
 ### 1. Input
 
-Begin after user provides complete specs (`./docs/spec/` + interfaces/modules, stubs in `./src/` or `./infra/modules/`). Ask about scope once (MVP vs full). For ambiguities: max 3 clarification rounds, then proceed with reasonable interpretation.
+Begin after user provides complete specs (`./docs/spec/` + interfaces/modules, stubs in `./src/` or `./infra/modules/`). Ask about scope once (TVP vs full). For ambiguities: max 3 clarification rounds, then proceed with reasonable interpretation.
 
 ### 2. Read All Context
 
@@ -76,9 +76,11 @@ Existing Patterns, Concepts Already Implemented, Partial Implementations / Stubs
 - **Task 1 is the walking skeleton**: the real application starts with production-like configuration, handles one trivial request or command through every layer it will need, and stops cleanly. It also sets `run.smoke` in `.tech-decisions.yml` to a command that starts the app, exercises it, stops it, and exits non-zero on any failure, and includes a subtask showing that command fails when the app is broken. If the repo has nothing to run (a library, say), set `run.not_runnable` to the reason instead.
 - **Every slice has a `demo`**: one command that exits 0 only if the slice works in the running system. Point it at a committed script or end-to-end test, not a build or a unit-test run. The `RUN` phase executes it now and again for every later slice, so it must be repeatable, need no manual steps, and stop what it starts.
 - **Shared types and infrastructure code belong to the first slice that needs them.** If work cannot be demonstrated on its own, merge it into that slice.
-- **Assign every stub.** Replace each `STUB(unassigned)` marker in the source with `STUB(<task id>)`, naming the slice that will implement it. Change only the comment. If no slice needs a stub, tell the user it is unused.
+- **Assign every stub.** Replace each `STUB(unassigned)` marker in the source with `STUB(<issue id>)`, naming the issue of the slice that will implement it. Change only the comment. If no slice needs a stub, tell the user it is unused.
 
 **Infrastructure:** split by phase or area.
+
+**Link every parent task to an issue.** `.llm/tasks.md` isn't in Git, so a task id means nothing to anyone else. Whatever is committed (code, comments, specs, ADRs, commit messages) refers to the issue in the project's tracker instead, never to a task id. The tracker can be GitHub Issues, Jira, Azure DevOps, Linear or anything else; write the id the way that tracker does, such as `#123` or `PROJ-45`. If AGENTS.md doesn't name the tracker, ask once. Use the issues that already exist. For tasks without one, show the user the list and ask whether they will create the issues or want them created with the tracker's own tool; never create any without approval. Until a task has its issue, leave its `STUB(unassigned)` markers and tell the user, because the Spec Reviewer blocks on them.
 
 Give each parent task atomic subtasks (one PR per subtask). **End every parent task with an integration verification subtask** (last subtask): confirm component is reachable from system (called, wired, registered, consumed). Pattern: `X.N Verify <component> is integrated into the system`. Do not describe *how*; only confirm connection.
 
@@ -106,6 +108,7 @@ explanation on its own line above the block, as below, never inline on the value
 
 - `deps`: ids of parent tasks this one depends on, e.g. `["0.0"]`; `[]` if none
 - `criticality`: one of the classes in `.tech-decisions.yml`'s `criticality:` block
+- `issue`: the id in the project's issue tracker, always in double quotes, e.g. `"#123"` or `"PROJ-45"`; `""` until it is known. Several tasks may share one issue
 - `status`: one of `ready` | `blocked` | `in-progress` | `done`
 - `domain`: one of `frontend` | `backend` | `infrastructure`
 - `demo`: the slice's demonstration command, in double quotes (software tasks only; omit it for infrastructure)
@@ -116,6 +119,7 @@ explanation on its own line above the block, as below, never inline on the value
 ```yaml
 id: "1.0"
 title: "Title"
+issue: "#123"
 deps: []
 criticality: domain_logic
 specRefs: ["docs/spec/interfaces/auth-operations.md"]

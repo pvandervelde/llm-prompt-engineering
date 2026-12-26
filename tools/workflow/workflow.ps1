@@ -766,7 +766,7 @@ function Get-TaskRecords {
     foreach ($line in (Get-Content $tasksFile)) {
         if ($line -eq '```yaml') {
             $inBlock = $true
-            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = ""; demo = "" }
+            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = ""; demo = ""; issue = "" }
             continue
         }
         if ($line -eq '```') {
@@ -787,6 +787,10 @@ function Get-TaskRecords {
         elseif ($line -match '^status:\s*(.*)$') { $current.status = $Matches[1] }
         elseif ($line -match '^domain:\s*(.*)$') { $current.domain = $Matches[1] }
         elseif ($line -match '^demo:\s*(.*)$') { $current.demo = ConvertFrom-YamlScalar $Matches[1] }
+        elseif ($line -match '^issue:\s*(.*)$') {
+            $value = $Matches[1] -replace "^[`"']|[`"']$", ""
+            $current.issue = if ($value -eq "null" -or $value -eq "~") { "" } else { $value }
+        }
     }
 }
 
