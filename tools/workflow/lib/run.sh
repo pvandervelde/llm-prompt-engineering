@@ -364,7 +364,7 @@ check_names() {
 require_check_names() {
   local names="$1" mode="$2"
   [ -n "$names" ] || die "checks.${mode} is empty in .tech-decisions.yml"
-  if printf '%s\n' "$names" | grep -qvE '^[A-Za-z0-9_-]+$'; then
+  if grep -qvE '^[A-Za-z0-9_-]+$' <<< "$names"; then
     die "checks.${mode} has an invalid check name in .tech-decisions.yml"
   fi
 }
@@ -385,7 +385,7 @@ cmd_check() {
   toolchain=$(resolve_toolchain "$root" "$file")
   steps_begin "$root" check
   run_checks "$file" "$toolchain" "$names"
-  if printf '%s\n' "$names" | grep -qx stubs; then step_stubs "$file" "" 0; fi
+  if grep -qx stubs <<< "$names"; then step_stubs "$file" "" 0; fi
 
   local result="PASS"
   [ "${#STEP_FAILED[@]}" -eq 0 ] || result="FAIL"
