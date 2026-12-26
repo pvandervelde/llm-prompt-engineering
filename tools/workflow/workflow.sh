@@ -12,6 +12,8 @@ source "${SCRIPT_DIR}/lib/pipeline.sh"
 source "${SCRIPT_DIR}/lib/state.sh"
 # shellcheck source=lib/run.sh
 source "${SCRIPT_DIR}/lib/run.sh"
+# shellcheck source=lib/doctor.sh
+source "${SCRIPT_DIR}/lib/doctor.sh"
 
 VALID_REASONS="spec-gap blocked safety-critical-survivor formal-counterexample critical-finding fail"
 PASS_VERDICTS="done clear clean pass"
@@ -942,7 +944,7 @@ cmd_tasks_next() {
 
 main() {
   local cmd="${1:-}"
-  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|complete|classify|context|tasks|tier> [options]"
+  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|doctor|complete|classify|context|tasks|tier> [options]"
   shift
   case "$cmd" in
     init) cmd_init "$@" ;;
@@ -950,6 +952,7 @@ main() {
     gate) cmd_gate "$@" ;;
     check) cmd_check "$@" ;;
     run) cmd_run "$@" ;;
+    doctor) cmd_doctor "$@" ;;
     complete) cmd_complete "$@" ;;
     classify) cmd_classify "$@" ;;
     tasks) cmd_tasks "$@" ;;

@@ -826,6 +826,87 @@ $r = Invoke-Wf $scr29 @("run")
 Assert-Eq "140 a control planned for an open task passes RUN" "0 ADVANCE" (Get-Fields $r @("result"))
 
 Write-Host ""
+Write-Host "Tier 12 - doctor"
+
+$scr30 = Join-Path $env:TEMP "wf-ps-t30-$(Get-Random)"
+New-Scratch $scr30
+# Runs doctor in its own process, so its notes on stderr can be captured.
+function Get-Doctor([string[]]$Options = @()) {
+    $shell = (Get-Process -Id $PID).Path
+    Push-Location $scr30
+    try {
+        $all = @(& $shell -NoProfile -File "tools/workflow/workflow.ps1" doctor @Options 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+    } finally { Pop-Location }
+    $json = @($all | Where-Object { $_.StartsWith("{") }) -join ""
+    return [PSCustomObject]@{ Line = "$code $json"; Notes = $all -join "`n" }
+}
+function Set-Ci([string[]]$Lines) {
+    New-Item -ItemType Directory -Path "$scr30/.github/workflows" -Force | Out-Null
+    $Lines | Set-Content "$scr30/.github/workflows/ci.yml"
+}
+function Write-TestLock {
+    $lines = @("# comment", "framework abc")
+    foreach ($f in @("tools/workflow/workflow.ps1", "workflow/pipelines.yml")) { $lines += "$(git -C $scr30 hash-object $f) $f" }
+    $lines | Set-Content "$scr30/tools/workflow/framework.lock"
+}
+$callsCheck = "  - run: bash tools/workflow/workflow.sh check"
+$r = Get-Doctor
+Assert-Eq "141 no CI configuration fails, no lock file only warns" '1 {"result":"FAIL","failed":["ci"],"warnings":["files"]}' $r.Line
+Write-TestLock
+Set-Ci "steps:", "  - run: make test", "  # bash tools/workflow/workflow.sh check"
+$r = Get-Doctor
+Assert-Eq "142 CI that only mentions the check in a comment fails" '1 {"result":"FAIL","failed":["ci"],"warnings":[]}' $r.Line
+Set-Ci "steps:", $callsCheck
+$r = Get-Doctor
+Assert-Eq "143 a healthy repository is OK" '0 {"result":"OK","failed":[],"warnings":[]}' $r.Line
+Set-Ci "steps:", "$callsCheck || true"
+$r = Get-Doctor
+Assert-Contains "144 CI that ignores the result fails" $r.Notes "ci.yml ignores the result"
+Set-Ci "steps:", $callsCheck, "    continue-on-error: true"
+$r = Get-Doctor
+Assert-Eq "145 continue-on-error warns" '0 {"result":"WARN","failed":[],"warnings":["ci"]}' $r.Line
+Set-Ci "steps:", "$callsCheck --fast"
+$r = Get-Doctor
+Assert-Contains "146 CI that only runs the fast check warns" $r.Notes "CI only runs check --fast"
+Set-Ci "steps:", $callsCheck
+"# edited" | Add-Content "$scr30/tools/workflow/workflow.ps1"
+"# edited" | Add-Content "$scr30/workflow/pipelines.yml"
+$r = Get-Doctor
+Assert-Eq "147 an edited engine file fails, an edited pipeline does not" '1 {"result":"FAIL","failed":["files"],"warnings":[]}' $r.Line
+Write-TestLock
+Edit-File "$scr30/workflow/pipelines.yml" 'agent: "engine"' 'agent: "Coder"'
+Edit-File "$scr30/.tech-decisions.yml" 'smoke: .*' 'smoke: null'
+Edit-File "$scr30/.tech-decisions.yml" '^  full: .*' '  full: [build, lint]'
+New-Item -ItemType Directory -Path "$scr30/.githooks" -Force | Out-Null
+"x" | Set-Content "$scr30/.githooks/pre-commit"
+$r = Get-Doctor
+Assert-Eq "148 no RUN phase, no smoke, a check without a command, hooks off" '1 {"result":"FAIL","failed":["checks"],"warnings":["pipeline","run","hooks"]}' $r.Line
+$fakeBin = Join-Path $env:TEMP "wf-ps-gh-$(Get-Random)"
+New-Item -ItemType Directory -Path $fakeBin -Force | Out-Null
+@'
+$line = "$args"
+if ($line.StartsWith("repo view")) { '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}'; exit 0 }
+if ($line.Contains("rules/branches")) {
+    if ($env:FAKE_GH -eq "unreadable") { exit 1 }
+    if ($env:FAKE_GH -eq "required") { '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]' } else { '[]' }
+    exit 0
+}
+'{"name":"main","protection":{"enabled":false}}'
+exit 0
+'@ | Set-Content "$fakeBin/gh.ps1"
+$oldPath = $env:PATH
+$env:PATH = $fakeBin + [System.IO.Path]::PathSeparator + $env:PATH
+try {
+    $env:FAKE_GH = "required"
+    Assert-Contains "149 --remote names the required checks" (Get-Doctor "--remote").Notes "OK    merge: merging into main requires: build."
+    $env:FAKE_GH = "none"
+    Assert-Contains "150 no required check fails" (Get-Doctor "--remote").Notes "FAIL  merge: no check is required"
+    $env:FAKE_GH = "unreadable"
+    Assert-Contains "151 unreadable rules only warn" (Get-Doctor "--remote").Notes "WARN  merge: could not read which checks"
+} finally { $env:PATH = $oldPath; $env:FAKE_GH = $null }
+
+Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="
 if ($script:FailCount -gt 0) {
     Write-Host "Failed scenarios:"

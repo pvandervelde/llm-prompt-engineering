@@ -1,0 +1,194 @@
+# Technology Decisions and Standards
+# Read by the workflow engine and the agents. This file is yours: init creates it
+# from a template, and update never changes it. See tools/workflow/files.md.
+
+# Detected languages
+languages: []
+
+# Toolchain resolution layer. Agents describe what they need in abstract
+# capability terms (test, mutation, fuzz, formal, ...); the Conductor resolves
+# this block to concrete commands for the active stack and injects them into
+# every subagent prompt as a `## Toolchain` block. Mutation scores are NOT
+# comparable across engines - see mutation_targets below.
+toolchains:
+  default: null
+
+  detect:
+    - if_exists: "Cargo.toml"
+      toolchain: rust
+    - if_exists: "*.csproj|*.sln|*.slnx"
+      toolchain: dotnet
+    - if_exists: "package.json"
+      toolchain: typescript
+    - if_exists: "pyproject.toml"
+      toolchain: python  # no toolchain block defined yet - add one before use
+
+  rust:
+    build:             "cargo build --workspace"
+    typecheck:         "cargo check --workspace"
+    test:              "cargo test --workspace"
+    test_scoped:       "cargo test -p {package}"
+    lint:              "cargo clippy -- -D warnings"
+    format_check:      "cargo fmt --check"
+    coverage:          "cargo llvm-cov --json --output-path {out}"
+    mutation:          "cargo mutants --package {package} --timeout 60 --json"
+    mutation_engine:   "cargo-mutants"
+    fuzz_list:         "cargo fuzz list"
+    fuzz_run:          "cargo fuzz run {target} -- -max_total_time={seconds}"
+    fuzz_add:          "cargo fuzz add {target}"
+    formal:            "cargo kani --package {package}"
+    property_lib:      "proptest"
+    structural_search: "ast-grep --lang rust"
+    test_paths:        ["tests/", "src/**/tests.rs", "src/**/*_test.rs"]
+
+  dotnet:
+    build:             "dotnet build"
+    typecheck:         "dotnet build --no-restore /p:TreatWarningsAsErrors=true"
+    test:              "dotnet test"
+    test_scoped:       "dotnet test {package}"
+    lint:              "dotnet build --no-incremental -warnaserror"
+    format_check:      "dotnet format --verify-no-changes"
+    coverage:          "dotnet test --collect:'XPlat Code Coverage'"
+    mutation:          "dotnet stryker --project {package} --reporter json --output {out}"
+    mutation_engine:   "stryker-net"
+    fuzz_list:         "ls fuzz/"
+    fuzz_run:          "dotnet run --project fuzz/{target} -- -max_total_time={seconds}"
+    fuzz_add:          null
+    formal:            null
+    property_lib:      "CsCheck"
+    structural_search: "ast-grep --lang csharp"
+    test_paths:        ["**/*.Tests/", "**/*Tests.cs"]
+
+  typescript:
+    build:             "npm run build"
+    typecheck:         "tsc --noEmit"
+    test:              "npx vitest run"
+    test_scoped:       "npx vitest run {package}"
+    lint:              "npx eslint . --max-warnings 0"
+    format_check:      "npx prettier --check ."
+    coverage:          "npx vitest run --coverage --reporter=json"
+    mutation:          "npx stryker run --mutate '{package}/**/*.ts' --reporters json"
+    mutation_engine:   "stryker-js"
+    fuzz_list:         "ls fuzz/"
+    fuzz_run:          "npx jazzer fuzz/{target} -- -max_total_time={seconds}"
+    fuzz_add:          null
+    formal:            null
+    property_lib:      "fast-check"
+    structural_search: "ast-grep --lang typescript"
+    test_paths:        ["**/*.test.ts", "**/*.spec.ts", "tests/"]
+
+# What `workflow check` runs, by toolchain key (see tools/workflow/README.md).
+# CI should call `bash tools/workflow/workflow.sh check` rather than repeat these.
+# A listed name whose command is null fails: remove the name instead.
+# `stubs` is built in: every stub must carry STUB(<issue id>).
+checks:
+  fast: [format_check, build]
+  full: [format_check, lint, build, test, stubs]
+
+# How the RUN phase proves the application works. `smoke` must start it with
+# production-like configuration, exercise it, stop it, and exit non-zero on any
+# failure. If there is nothing to run, set not_runnable to the reason instead.
+# RUN pauses until one of the two is set.
+run:
+  smoke: null          # e.g. "./scripts/smoke.sh"
+  not_runnable: null   # e.g. "library, no executable"
+  timeout_seconds: 300
+
+# Mutation targets are per-engine because operator sets and denominators differ
+# and scores are not comparable across engines.
+mutation_targets:
+  cargo-mutants:
+    safety_critical: 95
+    domain_logic:    85
+    parser:          80
+    api_boundary:    80
+    adapter:         70
+  stryker-net:
+    safety_critical: 90
+    domain_logic:    80
+    parser:          75
+    api_boundary:    75
+    adapter:         65
+  stryker-js:
+    safety_critical: 90
+    domain_logic:    80
+    parser:          75
+    api_boundary:    75
+    adapter:         65
+
+# Maps module paths to the criticality classes used by mutation_targets above
+# and by the QA Engineer agent's Criticality Tiers table. Glob-matched against
+# the paths touched by a task; first match wins. Customize for your project -
+# an empty or missing mapping means every module defaults to domain_logic.
+criticality:
+  safety_critical: []  # e.g. ["src/safety/**", "src/control/**"]
+  parser: []            # e.g. ["src/protocol/**"]
+  domain_logic: []      # e.g. ["src/domain/**"]
+  api_boundary: []      # e.g. ["src/api/**"]
+  adapter: []           # e.g. ["src/infra/**"]
+
+# Maps task-referenced paths to a domain for `workflow classify` (replaces
+# the hand-written Frontend/Backend/Infrastructure prose tables in
+# tech-lead.md Step 2 and planner.md's old Project Type Detection section).
+# A path matching zero or more-than-one domain's globs is "ambiguous" --
+# classify asks the human once in that case, same as the prose it replaces.
+classify:
+  frontend: ["docs/spec/components/**", "docs/spec/ui/**", "src/components/**", "src/ui/**"]
+  backend: ["docs/spec/interfaces/**", "src/**"]
+  infrastructure: ["docs/spec/infrastructure/**", "docs/spec/modules/**", "infra/**"]
+
+# A diff touching any of these paths is always `elevated` -- never
+# `minimal` or `standard`, regardless of diff size or test coverage, and
+# a human cannot override it down. Used by `workflow tier`.
+# e.g. risk_paths: ["src/auth/**", "src/safety/**", "**/secrets/**"]
+risk_paths: []
+
+# Database (customize for your project)
+database:
+  choice: null  # e.g., postgresql, mongodb, sqlite
+  rationale: "See docs/adr/ADR-XXXX.md"
+  alternatives_rejected: []
+  forbidden_operations:
+    - "Never use SELECT * in production code"
+    - "Always use prepared statements"
+    - "Never store passwords in plain text"
+
+# HTTP client standards
+http_client:
+  choice: null  # e.g., reqwest, httpx, HttpClient
+  rationale: "Standardized for consistency across projects"
+
+# Testing requirements
+testing:
+  unit_coverage_minimum: 80
+  mutation_score_minimum: 70
+  integration_test_required_for:
+    - "API endpoints"
+    - "Database migrations"
+    - "External service integrations"
+    - "Authentication/authorization logic"
+
+# Code quality standards
+code_quality:
+  max_function_length: 50
+  max_file_length: 500
+  max_complexity: 10
+  no_duplicate_blocks: true
+
+# Security standards
+security:
+  secret_management: "environment variables or secret manager"
+  no_hardcoded_secrets: true
+  dependency_scanning:
+    enabled: true
+    fail_on: "high"
+
+# Infrastructure standards
+infrastructure:
+  deployment: null
+  always:
+    - "Include health check endpoint"
+    - "Set resource limits"
+  never:
+    - "Hard-code credentials"
+    - "Use 'latest' tag in production"
