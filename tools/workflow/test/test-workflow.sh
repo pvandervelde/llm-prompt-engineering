@@ -309,14 +309,14 @@ case "$out" in
   *) pass "44b context must not leak other modules' assertions" ;;
 esac
 out=$(wf "$SCR8" context --module orders --agent security-reviewer)
-assert_eq "45 context filters to security-tagged only for security-reviewer" '{"module":"orders","assertions":[]}' "$out"
+assert_eq "45 context filters to security-tagged only for security-reviewer" '{"module":"orders","assertions":[],"external":[]}' "$out"
 out=$(wf "$SCR8" context --module auth --agent security-reviewer)
 assert_contains "46 security-reviewer still sees security-tagged assertions for its module" "$out" "ASSERT-0001"
 out=$(wf "$SCR8" context --module nothing)
-assert_eq "47 context returns an empty list for an unmatched module, not an error" '{"module":"nothing","assertions":[]}' "$out"
+assert_eq "47 context returns an empty list for an unmatched module, not an error" '{"module":"nothing","assertions":[],"external":[]}' "$out"
 rm "$SCR8/docs/spec/assertions.md"
 out=$(wf "$SCR8" context --module auth)
-assert_eq "48 context is empty (not an error) when assertions.md doesn't exist" '{"module":"auth","assertions":[]}' "$out"
+assert_eq "48 context is empty (not an error) when assertions.md doesn't exist" '{"module":"auth","assertions":[],"external":[]}' "$out"
 
 echo
 echo "Tier 5 - tasks next"
@@ -679,6 +679,57 @@ assert_eq "120 a smoke command that never ends is stopped and fails" "1 FAIL" "$
 SCR25="$(mktemp -d)"; new_scratch "$SCR25"
 out=$(wf "$SCR25" next)
 assert_contains "121 an error raised inside a captured call still reaches stdout" "$out" "no active task"
+
+echo
+echo "Tier 10 - external claims"
+
+# claim_file <dir> <status> [extra yaml lines]
+claim_file() {
+  printf '### EXT-0001\n\n```yaml\nid: EXT-0001\nmodule: poller\nclaim: "Newest first unless order=asc is sent"\nstatus: %s\n%b```\n' "$2" "${3:-}" > "$1/docs/spec/assumptions.md"
+}
+SOURCED='source: https://example.com/docs\nversion: 2022-11-28\nchecked: 2026-01-15\n'
+
+SCR26="$(mktemp -d)"; new_scratch "$SCR26"
+claim_file "$SCR26" verified "$SOURCED"
+out=$(wf "$SCR26" context --module poller)
+assert_contains "122 context returns the module's external claims" "$out" '"external":[{"id":"EXT-0001","claim":"Newest first unless order=asc is sent","status":"verified","source":"https://example.com/docs","version":"2022-11-28","checked":"2026-01-15"}]'
+assert_contains "123 context leaves out other modules' claims" "$(wf "$SCR26" context --module other)" '"external":[]'
+at_run "$SCR26" s1
+task_file "$SCR26" ready "git --version" "git --version"
+sed -i '0,/^demo:.*/s//&\nexternalRefs: ["EXT-0001", "EXT-0002"]/' "$SCR26/.llm/tasks.md"
+out=$(wf "$SCR26" run)
+assert_contains "124 a task that references a missing claim fails RUN" "$out" '"failed":["external-claims"]'
+assert_contains "125 the log names the missing claim" "$(cat "$SCR26/.llm/run/external-claims.log")" "EXT-0002: referenced by a task"
+sed -i 's/, "EXT-0002"//' "$SCR26/.llm/tasks.md"
+claim_file "$SCR26" verified
+out=$(wf "$SCR26" run)
+assert_contains "126 verified without a source fails RUN" "$out" '"failed":["external-claims"]'
+claim_file "$SCR26" contradicted "$SOURCED"
+out=$(wf "$SCR26" run)
+assert_contains "127 a contradicted claim fails RUN" "$out" '"failed":["external-claims"]'
+claim_file "$SCR26" probably "$SOURCED"
+out=$(wf "$SCR26" run)
+assert_contains "128 an unknown status fails RUN" "$out" '"failed":["external-claims"]'
+claim_file "$SCR26" assumed
+out=$(wf "$SCR26" run); code=$?
+assert_eq "129 an assumed claim does not fail RUN" "0 ADVANCE" "$code $(json_field "$out" result)"
+assert_contains "130 but it is reported" "$out" '"assumed":["EXT-0001"]'
+assert_contains "131 and recorded in the state file" "$(cat "$SCR26/.llm/workflow-state.md")" "unverified claims: EXT-0001"
+
+SCR27="$(mktemp -d)"; new_scratch "$SCR27"
+wf "$SCR27" init --task f1 --pipeline software >/dev/null
+printf '## Verdict\nCLEAR\n' > "$SCR27/.llm/spec-review/2020-01-01-x.md"
+touch -d '2020-01-01' "$SCR27/.llm/spec-review/2020-01-01-x.md"
+claim_file "$SCR27" assumed
+(cd "$SCR27" && git add docs && git commit -qm claims)
+assert_contains "132 recording a claim does not make the spec review stale" "$(wf "$SCR27" next)" '"phase":"RED"'
+SCR28="$(mktemp -d)"; new_scratch "$SCR28"
+wf "$SCR28" init --task f2 --pipeline software >/dev/null
+printf '## Verdict\nCLEAR\n' > "$SCR28/.llm/spec-review/2020-01-01-x.md"
+touch -d '2020-01-01' "$SCR28/.llm/spec-review/2020-01-01-x.md"
+echo x > "$SCR28/docs/spec/architecture.md"
+(cd "$SCR28" && git add docs && git commit -qm spec)
+assert_contains "133 any other spec change still does" "$(wf "$SCR28" next)" '"phase":"SPEC_REVIEW_GATE"'
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

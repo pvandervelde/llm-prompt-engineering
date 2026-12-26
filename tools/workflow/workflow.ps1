@@ -139,6 +139,8 @@ function Resolve-Branch {
 
 # ---- SPEC_REVIEW_GATE skip check ------------------------------------------
 
+# Claim checks are recorded in assumptions.md during a task, so that file alone
+# does not make the review stale.
 function Test-SpecReviewFresh {
     param([string]$Root, [string]$RequiredVerdict, [string]$WatchPath)
     $reportDir = Join-Path $Root ".llm/spec-review"
@@ -155,7 +157,7 @@ function Test-SpecReviewFresh {
     $reportMtime = [int64](Get-Date $report.LastWriteTimeUtc -UFormat %s)
     Push-Location $Root
     try {
-        $specCommitRaw = git log -1 --format=%ct -- $WatchPath 2>$null
+        $specCommitRaw = git log -1 --format=%ct -- $WatchPath ':(top,exclude)docs/spec/assumptions.md' 2>$null
     } finally {
         Pop-Location
     }
@@ -743,7 +745,10 @@ function Invoke-Context {
         }
     }
 
-    [PSCustomObject]@{ module = $module; assertions = $results } | ConvertTo-Json -Compress -Depth 5
+    $external = @(Get-ClaimRecords -Root $root | Where-Object { $_.module -ceq $module } | ForEach-Object {
+        [PSCustomObject]@{ id = $_.id; claim = $_.claim; status = $_.status; source = $_.source; version = $_.version; checked = $_.checked }
+    })
+    [PSCustomObject]@{ module = $module; assertions = $results; external = $external } | ConvertTo-Json -Compress -Depth 5
 }
 
 # Strips a YAML inline-list `[a, b]` or `["a", "b"]` down to a comma-joined,
@@ -766,13 +771,14 @@ function Get-TaskRecords {
     foreach ($line in (Get-Content $tasksFile)) {
         if ($line -eq '```yaml') {
             $inBlock = $true
-            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = ""; demo = ""; issue = "" }
+            $current = @{ id = ""; title = ""; deps = ""; criticality = ""; specRefs = ""; status = ""; domain = ""; demo = ""; externalRefs = ""; issue = "" }
             continue
         }
         if ($line -eq '```') {
             if ($inBlock -and $current.id) {
                 $current.deps = Get-InlineListString $current.deps
                 $current.specRefs = Get-InlineListString $current.specRefs
+                $current.externalRefs = Get-InlineListString $current.externalRefs
                 $current
             }
             $inBlock = $false
@@ -786,6 +792,7 @@ function Get-TaskRecords {
         elseif ($line -match '^specRefs:\s*(.*)$') { $current.specRefs = $Matches[1] }
         elseif ($line -match '^status:\s*(.*)$') { $current.status = $Matches[1] }
         elseif ($line -match '^domain:\s*(.*)$') { $current.domain = $Matches[1] }
+        elseif ($line -match '^externalRefs:\s*(.*)$') { $current.externalRefs = $Matches[1] }
         elseif ($line -match '^demo:\s*(.*)$') { $current.demo = ConvertFrom-YamlScalar $Matches[1] }
         elseif ($line -match '^issue:\s*(.*)$') {
             $value = $Matches[1] -replace "^[`"']|[`"']$", ""
