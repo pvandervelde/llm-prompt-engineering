@@ -192,7 +192,7 @@ cmd_init() {
   fi
 
   local first_phase first_agent
-  first_phase=$(pl_phase_ids "$block" | head -n1)
+  first_phase=$(pl_phase_ids "$block" | sed -n 1p)
   [ -n "$first_phase" ] || die "pipeline ${pipeline} has no phases"
   first_agent=$(pl_phase_scalar "$(pl_phase_block "$block" "$first_phase")" agent)
 
@@ -261,7 +261,7 @@ cmd_next() {
     if spec_review_fresh "$root" "$req_verdict" "$watch_path"; then
       # Auto-advance past this phase without invoking its agent.
       local next_id
-      next_id=$(pl_phase_ids "$block" | awk -v cur="$current_phase" 'f{print; exit} $0==cur{f=1}')
+      next_id=$(pl_phase_ids "$block" | awk -v cur="$current_phase" 'f{print; f=0} $0==cur{f=1}')
       state_set_field "$state_file" "Current Phase" "${next_id:-DONE}"
       cmd_next_inner "$root" "$pfile" "$name" "$state_file"
       return 0
@@ -571,7 +571,7 @@ classify_globs() {
     /^classify:/ { found=1; next }
     found && /^[A-Za-z]/ { exit }
     found { print }
-  ' "$file" | { grep -m1 -E "^  ${domain}:" || true; } | sed -E "s/^  ${domain}: *//")
+  ' "$file" | { grep -E "^  ${domain}:" || true; } | sed -nE "1s/^  ${domain}: *//p")
   raw=$(printf '%s' "$raw" | sed -E 's/ +#.*$//; s/ +$//')
   raw="${raw#\[}"
   raw="${raw%\]}"

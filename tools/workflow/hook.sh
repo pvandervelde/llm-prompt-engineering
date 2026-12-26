@@ -51,7 +51,7 @@ load_test_globs() {
 # is_test <path from the root>: a usual test location, or one in test_paths.
 is_test() {
   local glob
-  if printf '%s\n' "$1" | grep -qE "$COMMON_TESTS"; then return 0; fi
+  if grep -qE "$COMMON_TESTS" <<< "$1"; then return 0; fi
   while IFS= read -r glob; do
     [ -n "$glob" ] || continue
     case "$glob" in */) glob="$glob*" ;; esac
@@ -112,7 +112,7 @@ hook_edit() {
 hook_agent_stop() {
   INPUT="$(cat)"
   # Ask once. An agent that can't fix it must be able to stop and say so.
-  if printf '%s' "$INPUT" | grep -qE '"stop_hook_active"[[:space:]]*:[[:space:]]*true'; then return 0; fi
+  if grep -qE '"stop_hook_active"[[:space:]]*:[[:space:]]*true' <<< "$INPUT"; then return 0; fi
   [ -n "$(git status --porcelain)" ] || return 0  # committed work was checked by pre-commit
   run_check fast && return 0
   echo "The quick checks fail (logs in .llm/check). Fix them before you finish. If you can't, say so in your report." >&2

@@ -907,6 +907,17 @@ try {
 } finally { $env:PATH = $oldPath; $env:FAKE_GH = $null }
 
 Write-Host ""
+Write-Host "Tier 13 - large pipeline files"
+$scr31 = Join-Path $env:TEMP "wf-ps-t31-$(Get-Random)"
+New-Scratch $scr31
+$padding = "    # padding padding padding padding padding padding`n" * 4000
+$big = (Get-Content "$scr31/workflow/pipelines.yml" -Raw) -replace "(?m)^  infrastructure:", ($padding + "  infrastructure:")
+$big | Set-Content "$scr31/workflow/pipelines.yml"
+Invoke-Wf $scr31 @("init", "--task", "big", "--pipeline", "software") | Out-Null
+$r = Invoke-Wf $scr31 @("gate", "--phase", "SPEC_REVIEW_GATE", "--verdict", "CLEAR")
+Assert-Eq "152 a pipeline longer than a pipe buffer still works" "RED" (Get-JsonField $r.Output "nextPhase")
+
+Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="
 if ($script:FailCount -gt 0) {
     Write-Host "Failed scenarios:"
