@@ -12,6 +12,7 @@ them; it only tells you when `.tech-decisions.yml` lacks a block the engine read
 |---|---|---|---|
 | `.tech-decisions.yml` | The commands for this repository (build, test, lint), how to run the application, risk settings and coding standards | You, Architect | Engine, all agents |
 | `AGENTS.md` | What an agent should know about the project | You | All agents |
+| `.claude/settings.json` | Runs the workflow's hooks in Claude Code | You | Claude Code |
 | `docs/adr/ADR_TEMPLATE.md` | Starting point for a decision record | You | Architect |
 
 The Architect records *why* a technology was chosen in `docs/adr/`. `.tech-decisions.yml` holds
@@ -22,7 +23,7 @@ the outcome in a form the engine can execute.
 | File | Purpose | If you change it |
 |---|---|---|
 | `workflow/pipelines.yml` | Phase order, agents and gate conditions | Update keeps yours, and says when the framework's version changed so you can merge it |
-| `.githooks/pre-commit`, `.githooks/commit-msg` | Quick checks before a commit. Not added if the repository already has hooks | Same |
+| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Quick checks before a commit, full checks before a push. Not added if the repository already has hooks | Same |
 
 Each clone turns the hooks on for itself: `git config core.hooksPath .githooks`.
 
@@ -31,6 +32,7 @@ Each clone turns the hooks on for itself: `git config core.hooksPath .githooks`.
 | File | Purpose |
 |---|---|
 | `tools/workflow/workflow.sh`, `workflow.ps1`, `lib/` | The workflow engine, in Bash and PowerShell |
+| `tools/workflow/hook.sh` | What the git and Claude Code hooks run |
 | `tools/workflow/migrate-assertions.*` | One-off conversion of old assertion files |
 | `tools/workflow/README.md`, `checklists.md`, `files.md` | Documentation that agents and developers read |
 | `tools/workflow/framework.lock` | The framework version and the hash of each file installed from it |
@@ -53,6 +55,7 @@ All committed.
 | `docs/spec/assertions.md` | Behaviour the tests must prove | Architect | `workflow context` |
 | `docs/spec/assumptions.md` | Claims about external systems, with the source each was checked against | Architect, Tester, Coder, Verifier | `workflow run` |
 | `docs/spec/security-controls.md` | State of each required security control | Architect, Security Reviewer | `workflow run` |
+| `docs/escaped-defects.md` | Defects that got past the phase that should have caught them | Conductor | |
 | `docs/catalog.md` | Existing code to reuse. Optional | Coder, Refactor | |
 
 ## Working files: `.llm/`

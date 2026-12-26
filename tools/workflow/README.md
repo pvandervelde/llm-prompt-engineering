@@ -191,6 +191,7 @@ and CI can use the same command:
   toolchain's block. Add your own check by adding a key there and naming it in the list.
   Without a `checks` block the defaults are `[format_check, build]` and
   `[format_check, lint, build, test, stubs]`.
+- To use a script of your own, point a check at it (see below).
 - Every check runs even if an earlier one failed. Output goes to `.llm/check/<name>.log`, and
   the end of each failing log is printed. Exits `1` if anything failed.
 - A listed check with no command **fails**. Remove the name from the list if you don't want it.
@@ -199,6 +200,23 @@ and CI can use the same command:
 - Commands run through `bash` in `workflow.sh`, and in `workflow.ps1` on Linux/macOS. On
   Windows, `workflow.ps1` uses `cmd`.
 - `stubs` is built in, see below.
+
+**Your own script.** What the checks are is up to your repository. If it already has a script
+that runs them, add it to your toolchain's block and list it:
+
+```yaml
+toolchains:
+  dotnet:
+    # ...keep the other commands: agents use `test`, `mutation` and so on by name
+    all:   "./scripts/check.sh"
+    quick: "./scripts/check.sh --fast"
+checks:
+  fast: [quick]
+  full: [all, stubs]
+```
+
+The script must exit non-zero when anything fails. It counts as one check, with one result and one
+log. List the commands separately if you want a result for each.
 
 **Stubs.** Unfinished code (`NotImplementedException`, `todo!()`, `new Error("TODO")`, ...) must
 name the issue that will finish it, on the same line or the line above. Mark fakes and hardcoded
@@ -426,6 +444,26 @@ of the Tester, the Coder and the Verifier, who each read the source themselves.
 A commit that only touches `assumptions.md` or `security-controls.md` doesn't make the spec
 review stale, because agents update both while a task is running.
 
+## Hooks
+
+`hook.sh` is what the hooks call, so they run your checks from `.tech-decisions.yml` and nothing
+else. They give early warning; CI is what enforces the checks.
+
+| When | Hook | What it does |
+|---|---|---|
+| An agent edits a file | Claude Code `PreToolUse` | Refuses changes to tests in `GREEN` and `REFACTOR` |
+| The Coder or Refactor agent finishes | Claude Code `SubagentStop` | Runs `check --fast` if there are uncommitted changes, and sends the agent back once if it fails |
+| Commit | `.githooks/pre-commit` | Refuses changes to tests in `GREEN` and `REFACTOR`, whichever tool made them, then runs `check --fast` |
+| Push | `.githooks/pre-push` | Runs the full `check`, or `check --fast` in `RED` and `GREEN`, where failing tests are expected |
+
+**Frozen tests.** A file counts as a test if it has a usual test name or folder, or matches
+`test_paths` of the toolchain in `.tech-decisions.yml`. To correct a wrong test, gate the phase as
+`BLOCKED`: while the task is paused the Tester may edit tests and they can be committed.
+
+The checks look at the files in your working folder, including changes you haven't staged. Without
+a toolchain nothing is checked, and the hook says so. If your repository has its own hooks, call
+`bash tools/workflow/hook.sh commit` and `bash tools/workflow/hook.sh push` from them.
+
 ## State file
 
 Both engines read/write a fixed machine-managed header (`**Task:**`, `**Pipeline:**`,
@@ -449,5 +487,7 @@ bash tools/workflow/test/test-workflow.sh
 pwsh tools/workflow/test/test-workflow.ps1
 ```
 
-Both must report 0 failures before any change to `workflow.ps1`, `workflow.sh`, or either
+`test/test-hooks.sh` does the same for `hook.sh` and the git hooks.
+
+All must report 0 failures before any change to `workflow.ps1`, `workflow.sh`, or either
 `lib/` file is considered done — they're kept in strict scenario-for-scenario parity.

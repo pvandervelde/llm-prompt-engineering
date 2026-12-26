@@ -82,3 +82,23 @@ on:
 finished but which is still `planned`. `workflow run --release` also fails if anything is still
 `planned`, or if the table doesn't exist. As with claims, the engine checks the record, not
 whether the control works: that is the Security Reviewer's job.
+
+## Escaped defects
+
+A defect found later than it should have been says more about the workflow than about the code.
+The Conductor adds one row to `docs/escaped-defects.md` for each, creating the file if needed:
+
+```markdown
+| Date | Issue | Defect | Found in | Should have been caught in | Why it was missed | Change |
+|---|---|---|---|---|---|---|
+| 2026-01-15 | #123 | Audit poller reads the oldest page only | production | RED | The API's sort order was taken from the spec, not its documentation | EXT-0001 corrected; test reads two pages |
+```
+
+- **Found in**: `RUN`, `VERIFY`, `review` or `production`.
+- **Should have been caught in**: a phase from `workflow/pipelines.yml`, or, before the pipeline
+  starts, `architecture`, `interfaces` or `planning`.
+- **Change**: what now stops it from happening again: a test, check, assertion, control or claim.
+  "Fixed" is not enough.
+
+When the same phase keeps turning up, change that agent's instructions or add a check, in the
+framework if it isn't specific to this repository.

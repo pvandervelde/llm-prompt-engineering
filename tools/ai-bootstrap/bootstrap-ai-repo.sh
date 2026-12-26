@@ -41,13 +41,13 @@ ROOT="$(cd "$ROOT" && pwd -P)"
 
 engine_files() {
   local f
-  printf '%s\n' tools/workflow/workflow.sh tools/workflow/workflow.ps1 \
+  printf '%s\n' tools/workflow/workflow.sh tools/workflow/workflow.ps1 tools/workflow/hook.sh \
     tools/workflow/migrate-assertions.sh tools/workflow/migrate-assertions.ps1 \
     tools/workflow/README.md tools/workflow/checklists.md tools/workflow/files.md
   for f in "$FRAMEWORK_ROOT"/tools/workflow/lib/*; do printf 'tools/workflow/lib/%s\n' "$(basename "$f")"; done | LC_ALL=C sort
 }
 
-HOOK_FILES=".githooks/pre-commit .githooks/commit-msg"
+HOOK_FILES=".githooks/pre-commit .githooks/commit-msg .githooks/pre-push"
 
 source_of() {
   case "$1" in
@@ -100,16 +100,27 @@ is_unchanged() {
 }
 
 write_lock() {
-  local commit f
+  local commit f removed=""
+  # A hook that was installed and then removed stays listed, so that update can
+  # tell it from a new one and doesn't bring it back.
+  for f in $HOOK_FILES; do if ! exists "$f" && [ -n "$(lock_hash "$f")" ]; then removed="$removed $f"; fi; done
   commit="$(git -C "$FRAMEWORK_ROOT" rev-parse HEAD 2>/dev/null)" || commit="unknown"
   {
     echo "# Written by bootstrap-ai-repo. Commit it, don't edit it: \`workflow doctor\` compares files with it."
     echo "framework $commit"
     for f in $(engine_files) workflow/pipelines.yml $HOOK_FILES; do
-      if exists "$f"; then echo "$(new_hash "$f") $f"; fi
+      if exists "$f" || [[ " $removed " == *" $f "* ]]; then echo "$(new_hash "$f") $f"; fi
     done
   } > "$ROOT/$LOCK.tmp"
   mv "$ROOT/$LOCK.tmp" "$ROOT/$LOCK"
+}
+
+# Claude Code reads its hooks from a settings file that belongs to the project,
+# so an existing one is only reported on, never changed.
+note_claude_hooks() {
+  if ! exists .claude/settings.json || ! grep -q 'tools/workflow/hook\.sh' "$ROOT/.claude/settings.json"; then
+    note "missing  the workflow's hooks in .claude/settings.json (Claude Code only); copy them from $SCRIPT_DIR/templates/claude-settings.json"
+  fi
 }
 
 run_doctor() {
@@ -155,7 +166,8 @@ add_hooks() {
   fi
   if [ -n "$current" ] && [ "$current" != ".githooks" ]; then
     note "kept     your git hooks in $current"
-    note "         to run the workflow's quick checks there, call: bash tools/workflow/workflow.sh check --fast"
+    note "         to run the workflow's checks there, call in pre-commit: bash tools/workflow/hook.sh commit"
+    note "         and in pre-push: bash tools/workflow/hook.sh push"
     return 0
   fi
   for f in $HOOK_FILES; do
@@ -186,6 +198,8 @@ do_init() {
   add_file AGENTS.md AGENTS.md
   add_file docs/adr/ADR_TEMPLATE.md ADR_TEMPLATE.md
   add_file .llm/tasks.md tasks.md
+  add_file .claude/settings.json claude-settings.json
+  note_claude_hooks
   run_doctor
   step "tools/workflow/files.md explains each file. Review them, then commit."
 }
@@ -219,7 +233,8 @@ do_update() {
   step "Updating $ROOT"
   for f in $(engine_files) workflow/pipelines.yml $HOOK_FILES; do
     if ! exists "$f"; then
-      case "$f" in .githooks/*) continue ;; esac  # a repository may use its own hooks
+      # A hook is added only when it is new and the repository uses ours.
+      case "$f" in .githooks/*) if ! exists .githooks/pre-commit || [ -n "$(lock_hash "$f")" ]; then continue; fi ;; esac
       install_file "$f"; ok "$f"; added=$((added + 1))
     elif [ "$(local_hash "$f")" = "$(new_hash "$f")" ]; then
       :
@@ -241,6 +256,7 @@ do_update() {
         || note "missing  $key: in .tech-decisions.yml; copy it from $SCRIPT_DIR/templates/tech-decisions.yml"
     done
   fi
+  note_claude_hooks
   run_doctor
 }
 

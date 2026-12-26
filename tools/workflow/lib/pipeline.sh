@@ -8,6 +8,11 @@
 # map (`skipWhen:`) under a phase. If pipelines.yml's shape changes beyond
 # this, these functions need to change with it -- that coupling is deliberate
 # and documented in workflow/README.md.
+#
+# Readers that stop early (`grep -m1`, `grep -q`, awk `exit`) take their input
+# from a here-string, never from `printf ... |`: if the reader stops before
+# printf has finished, printf dies of SIGPIPE and `pipefail` turns a successful
+# lookup into exit code 141, now and then, on a busy machine.
 
 # Prints the lines belonging to pipeline $2 in file $1, dedented by nothing
 # (still 4+ space indented) -- i.e. everything between "  <pipeline>:" and
@@ -26,8 +31,7 @@ pl_pipeline_block() {
 # under `set -e -o pipefail` a plain grep miss must not abort the caller.
 pl_scalar() {
   local block="$1" key="$2"
-  printf '%s\n' "$block" \
-    | { grep -m1 -E "^    ${key}:" || true; } \
+  { grep -m1 -E "^    ${key}:" <<< "$block" || true; } \
     | sed -E "s/^    ${key}: *//" \
     | sed -E 's/^"(.*)"$/\1/'
 }
@@ -42,20 +46,19 @@ pl_phase_ids() {
 # or dedent back to a pipeline-level key).
 pl_phase_block() {
   local block="$1" phase_id="$2"
-  printf '%s\n' "$block" | awk -v id="      - id: ${phase_id}" '
+  awk -v id="      - id: ${phase_id}" '
     $0 == id { found=1; print; next }
     found && /^      - id:/ { exit }
     found && /^    [A-Za-z]/ { exit }
     found { print }
-  '
+  ' <<< "$block"
 }
 
 # Scalar field within a phase block, e.g. agent, advance, onPass (onPass is
 # optional -- absence is normal, not an error; see pl_scalar's note on `|| true`).
 pl_phase_scalar() {
   local phase_block="$1" field="$2"
-  printf '%s\n' "$phase_block" \
-    | { grep -m1 -E "^        ${field}:" || true; } \
+  { grep -m1 -E "^        ${field}:" <<< "$phase_block" || true; } \
     | sed -E "s/^        ${field}: *//" \
     | sed -E 's/^"(.*)"$/\1/'
 }
@@ -65,7 +68,7 @@ pl_phase_scalar() {
 pl_phase_list() {
   local phase_block="$1" field="$2"
   local raw
-  raw=$(printf '%s\n' "$phase_block" | { grep -m1 -E "^        ${field}:" || true; } | sed -E "s/^        ${field}: *//")
+  raw=$({ grep -m1 -E "^        ${field}:" <<< "$phase_block" || true; } | sed -E "s/^        ${field}: *//")
   raw="${raw#\[}"
   raw="${raw%\]}"
   [ -z "$raw" ] && return 0
@@ -89,7 +92,6 @@ pl_list_contains() {
 # Scalar value nested one level under skipWhen: within a phase block.
 pl_phase_skipwhen() {
   local phase_block="$1" key="$2"
-  printf '%s\n' "$phase_block" \
-    | { grep -m1 -E "^          ${key}:" || true; } \
+  { grep -m1 -E "^          ${key}:" <<< "$phase_block" || true; } \
     | sed -E "s/^          ${key}: *//"
 }

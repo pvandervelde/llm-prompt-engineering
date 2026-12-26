@@ -13,15 +13,14 @@ FAILED=0
 # 1. Secrets Detection
 # ============================================================================
 echo "  • Checking for secrets..."
-if command -v detect-secrets >/dev/null 2>&1; then
+if command -v detect-secrets-hook >/dev/null 2>&1; then
     if [ -f ".secrets.baseline" ]; then
-        if ! detect-secrets scan --baseline .secrets.baseline 2>/dev/null; then
-            echo "    ✗ Potential secrets detected!"
-            echo "      Review findings and update .secrets.baseline if needed"
+        if ! git diff --cached --name-only -z --diff-filter=d | xargs -0 detect-secrets-hook --baseline .secrets.baseline; then
+            echo "    ✗ Potential secrets detected, or .secrets.baseline changed and must be staged"
             FAILED=1
         fi
     else
-        echo "    ⚠ No .secrets.baseline found. Run: detect-secrets scan --baseline .secrets.baseline"
+        echo "    ⚠ No .secrets.baseline found. Run: detect-secrets scan > .secrets.baseline"
     fi
 else
     echo "    ⚠ detect-secrets not installed (optional but recommended)"
@@ -31,7 +30,7 @@ fi
 # 2. Large Files
 # ============================================================================
 echo "  • Checking for large files..."
-large_files=$(git diff --cached --name-only --diff-filter=d | while read file; do
+large_files=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=d | while IFS= read -r file; do
     if [ -f "$file" ]; then
         size=$(stat -f%z "$file" 2>/dev/null || stat -c%s "$file" 2>/dev/null || echo "0")
         if [ "$size" -gt 5242880 ]; then  # 5MB
@@ -51,75 +50,22 @@ fi
 # 3. Merge Conflict Markers
 # ============================================================================
 echo "  • Checking for merge conflict markers..."
-if git diff --cached | grep -E '^(<<<<<<<|=======|>>>>>>>)' >/dev/null; then
+# Added lines start with "+". "=======" alone is also a Markdown heading underline.
+if git diff --cached --no-color --no-ext-diff | grep -E '^\+(<<<<<<<|>>>>>>>)( |$)' >/dev/null; then
     echo "    ✗ Merge conflict markers found"
     FAILED=1
 fi
 
 # ============================================================================
-# 4. Language-Specific Checks
+# 4. The Workflow's Quick Checks (checks.fast in .tech-decisions.yml)
 # ============================================================================
-
-# Rust
-if [ -f "Cargo.toml" ]; then
-    echo "  • Rust: Checking format..."
-    if ! cargo fmt -- --check 2>/dev/null; then
-        echo "    ✗ Code not formatted. Run: cargo fmt"
+echo "  • Running the workflow's quick checks..."
+if [ -f "tools/workflow/hook.sh" ]; then
+    if ! bash tools/workflow/hook.sh commit; then
         FAILED=1
     fi
-
-    echo "  • Rust: Running clippy (fast checks)..."
-    if ! cargo clippy --all-targets -- -D warnings -W clippy::all 2>/dev/null; then
-        echo "    ✗ Clippy warnings found"
-        FAILED=1
-    fi
-fi
-
-# JavaScript/TypeScript
-if [ -f "package.json" ]; then
-    echo "  • JS/TS: Checking format..."
-    if command -v npx >/dev/null 2>&1; then
-        if ! npx prettier --check . 2>/dev/null; then
-            echo "    ✗ Code not formatted. Run: npx prettier --write ."
-            FAILED=1
-        fi
-
-        echo "  • JS/TS: Running linter..."
-        if ! npx eslint . 2>/dev/null; then
-            echo "    ✗ ESLint warnings found"
-            FAILED=1
-        fi
-    fi
-fi
-
-# Python
-if [ -f "setup.py" ] || [ -f "pyproject.toml" ]; then
-    echo "  • Python: Checking format..."
-    if command -v black >/dev/null 2>&1; then
-        if ! black --check . 2>/dev/null; then
-            echo "    ✗ Code not formatted. Run: black ."
-            FAILED=1
-        fi
-    fi
-
-    if command -v ruff >/dev/null 2>&1; then
-        echo "  • Python: Running ruff..."
-        if ! ruff check . 2>/dev/null; then
-            echo "    ✗ Ruff checks failed"
-            FAILED=1
-        fi
-    fi
-fi
-
-# .NET
-if [ -n "$(git ls-files -- "*.csproj" "*.sln" "*.slnx" | sed -n 1p)" ]; then
-    echo "  • .NET: Checking format..."
-    if command -v dotnet >/dev/null 2>&1; then
-        if ! dotnet format --verify-no-changes 2>/dev/null; then
-            echo "    ✗ Code not formatted. Run: dotnet format"
-            FAILED=1
-        fi
-    fi
+else
+    echo "    ⚠ tools/workflow/hook.sh not found; run bootstrap-ai-repo update"
 fi
 
 # ============================================================================

@@ -61,13 +61,13 @@ if ($root -eq $frameworkRoot) { Stop-Bootstrap "this is the framework's own repo
 # shared: may be customised; update replaces it only while it is unchanged.
 
 $engineFiles = @(
-    "tools/workflow/workflow.sh", "tools/workflow/workflow.ps1",
+    "tools/workflow/workflow.sh", "tools/workflow/workflow.ps1", "tools/workflow/hook.sh",
     "tools/workflow/migrate-assertions.sh", "tools/workflow/migrate-assertions.ps1",
     "tools/workflow/README.md", "tools/workflow/checklists.md", "tools/workflow/files.md")
 $libNames = [string[]]@(Get-ChildItem (Join-Path $frameworkRoot "tools/workflow/lib") -Force | ForEach-Object { $_.Name })
 [Array]::Sort($libNames, [StringComparer]::Ordinal)  # same order as the bash version
 $engineFiles += @($libNames | ForEach-Object { "tools/workflow/lib/$_" })
-$hookFiles = @(".githooks/pre-commit", ".githooks/commit-msg")
+$hookFiles = @(".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push")
 $managedFiles = $engineFiles + "workflow/pipelines.yml" + $hookFiles
 
 function Get-SourcePath {
@@ -162,8 +162,19 @@ function Write-Lock {
     $lines = @(
         "# Written by bootstrap-ai-repo. Commit it, don't edit it: ``workflow doctor`` compares files with it.",
         "framework $commit")
-    foreach ($f in $managedFiles) { if (Test-Present $f) { $lines += "$(Get-NewHash $f) $f" } }
+    # A hook that was installed and then removed stays listed, so that update can
+    # tell it from a new one and doesn't bring it back.
+    foreach ($f in $managedFiles) { if ((Test-Present $f) -or ($hookFiles -contains $f -and $script:lockHashes[$f])) { $lines += "$(Get-NewHash $f) $f" } }
     Write-TextFile $lockPath (($lines -join "`n") + "`n")
+}
+
+# Claude Code reads its hooks from a settings file that belongs to the project,
+# so an existing one is only reported on, never changed.
+function Write-ClaudeHooksNote {
+    $file = Join-Path $root ".claude/settings.json"
+    if (-not (Test-Path $file) -or -not [System.IO.File]::ReadAllText($file).Contains("tools/workflow/hook.sh")) {
+        Write-Line "missing  the workflow's hooks in .claude/settings.json (Claude Code only); copy them from $(Join-Path $scriptDir "templates/claude-settings.json")"
+    }
 }
 
 function Invoke-WorkflowDoctor {
@@ -219,7 +230,8 @@ function Add-Hooks {
     }
     if ($current -and $current -cne ".githooks") {
         Write-Line "kept     your git hooks in $current"
-        Write-Line "         to run the workflow's quick checks there, call: bash tools/workflow/workflow.sh check --fast"
+        Write-Line "         to run the workflow's checks there, call in pre-commit: bash tools/workflow/hook.sh commit"
+        Write-Line "         and in pre-push: bash tools/workflow/hook.sh push"
         return
     }
     foreach ($f in $hookFiles) {
@@ -250,6 +262,8 @@ function Invoke-BootstrapInit {
     Add-ProjectFile "AGENTS.md" "AGENTS.md"
     Add-ProjectFile "docs/adr/ADR_TEMPLATE.md" "ADR_TEMPLATE.md"
     Add-ProjectFile ".llm/tasks.md" "tasks.md"
+    Add-ProjectFile ".claude/settings.json" "claude-settings.json"
+    Write-ClaudeHooksNote
     Invoke-WorkflowDoctor
     Write-Step "tools/workflow/files.md explains each file. Review them, then commit."
 }
@@ -282,7 +296,8 @@ function Invoke-BootstrapUpdate {
     $added = 0; $updated = 0
     foreach ($f in $managedFiles) {
         if (-not (Test-Present $f)) {
-            if ($hookFiles -contains $f) { continue }  # a repository may use its own hooks
+            # A hook is added only when it is new and the repository uses ours.
+            if (($hookFiles -contains $f) -and (-not (Test-Present ".githooks/pre-commit") -or $script:lockHashes[$f])) { continue }
             Install-ManagedFile $f; Write-Added $f; $added++
             continue
         }
@@ -309,6 +324,7 @@ function Invoke-BootstrapUpdate {
             }
         }
     }
+    Write-ClaudeHooksNote
     Invoke-WorkflowDoctor
 }
 

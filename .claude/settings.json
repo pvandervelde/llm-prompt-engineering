@@ -14,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/test-immutability-guard.mjs"
+            "command": "bash \"$(git rev-parse --show-toplevel)/tools/workflow/hook.sh\" edit"
           }
         ]
       }

@@ -2,7 +2,7 @@
 description: Break down specifications into reviewable, standalone, and sequenced implementation tasks with embedded context. Works for both software development and infrastructure projects.
 name: "Task Planner"
 tools: [read, search, edit, web, execute]
-model: Claude Haiku 4.5 (copilot)
+model: Claude Sonnet 5 (copilot)
 tier: judgment
 handoffs:
   - label: "Review spec before implementation"
@@ -15,6 +15,8 @@ handoffs:
     agent: infraengineer
     prompt: "The task list is ready. Please implement the next pending infrastructure task."
 ---
+
+<!-- Generated from claude-agents/planner.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
 
 ## Role
 
@@ -165,8 +167,8 @@ Save `./.llm/tasks.md` with appropriate format per Section 4. Your task list is 
 
 ## Collaboration
 
-- **Receives from**: Interface Designer (`docs/spec/interfaces/*.md`, software tasks, gated on the Design Reviewer's `CLEAR` verdict), Doc Writer (`docs-feedback.md`, draft docs), Infrastructure Designer (Terraform module contracts, infrastructure tasks), Spec Tester (spec tests, when that path is used instead of Doc Writer DRAFT mode), Codebase Surveyor (`.llm/codebase-survey.md`, both project types)
+- **Receives from**: Interface Designer (`docs/spec/interfaces/*.md`, software tasks, gated on the Design Reviewer's `CLEAR` verdict), Doc Writer (`docs-feedback.md`, draft docs), Infrastructure Designer (Terraform module contracts, infrastructure tasks), Codebase Surveyor (`.llm/codebase-survey.md`, both project types); optionally, Spec Tester (spec tests, when that path is used instead of Doc Writer DRAFT mode)
 - **Works with**: none
-- **Hands off to**: Spec Reviewer (`.llm/tasks.md`, software tasks); Conductor (`.llm/tasks.md`, infrastructure tasks — no Spec Reviewer gate on this path); Issue Tracker (published GitHub issues, optional)
+- **Hands off to**: Spec Reviewer (`.llm/tasks.md`, software tasks); Conductor (`.llm/tasks.md`, infrastructure tasks — no Spec Reviewer gate on this path); optionally, Issue Tracker (published GitHub issues)
 
-*Note: the Conductor handles all inter-agent delegation. This agent does not invoke other agents directly.*
+*Note: the Conductor handles delegation inside a pipeline. Outside one, use the handoffs declared above, if any.*

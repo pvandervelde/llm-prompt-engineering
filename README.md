@@ -92,7 +92,7 @@ exactly the context it needs, pre-extracted from your spec and `.tech-decisions.
 
 ```text
 ├── claude-agents/          # Claude Code agent definitions (full TDD + infra pipeline)
-├── agents/                 # GitHub Copilot agent definitions (*.agent.md mirrors)
+├── agents/                 # GitHub Copilot agent definitions (text generated from claude-agents/)
 ├── workflow/                # pipelines.yml - the workflow engine's pipeline schema
 ├── prompts/                 # Reusable prompt templates
 │   ├── conversation-continuation.prompt.md       # Context preservation templates
@@ -101,7 +101,8 @@ exactly the context it needs, pre-extracted from your spec and `.tech-decisions.
 │   ├── repository-description-instructions.prompt.md # Repository analysis
 │   └── review-problem-with-group.prompt.md       # Group review templates
 ├── catalog/                 # Codebase catalog generator (symbol index for agents)
-└── tools/                   # Automation scripts
+├── scripts/                 # Checks and maintenance for this repository only
+└── tools/                   # Distributed scripts
     ├── ai-bootstrap/                   # Global installer + per-repo bootstrap scripts
     └── workflow/                       # The workflow CLI engine (workflow.sh / .ps1)
 ```

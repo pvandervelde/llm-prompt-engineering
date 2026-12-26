@@ -81,6 +81,8 @@ toolchains:
 # CI should call `bash tools/workflow/workflow.sh check` rather than repeat these.
 # A listed name whose command is null fails: remove the name instead.
 # `stubs` is built in: every stub must carry STUB(<issue id>).
+# To use your own script, add it to the toolchain's block above and list it here:
+#   all: "./scripts/check.sh"   ->   full: [all, stubs]
 checks:
   fast: [format_check, build]
   full: [format_check, lint, build, test, stubs]

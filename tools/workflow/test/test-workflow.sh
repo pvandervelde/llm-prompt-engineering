@@ -810,6 +810,16 @@ gh_case none; assert_contains "150 no required check fails" "$DOC_ERR" "FAIL  me
 gh_case unreadable; assert_contains "151 unreadable rules only warn" "$DOC_ERR" "WARN  merge: could not read which checks"
 
 echo
+echo "Tier 13 - large pipeline files"
+# More text than a pipe holds: a lookup that stops reading early must not fail.
+SCR31="$(mktemp -d)"; new_scratch "$SCR31"
+awk '/^  infrastructure:/ { for (i = 0; i < 4000; i++) print "    # padding padding padding padding padding padding" } { print }' \
+  "$PIPELINES_YML" > "$SCR31/workflow/pipelines.yml"
+wf "$SCR31" init --task big --pipeline software >/dev/null
+out=$(wf "$SCR31" gate --phase SPEC_REVIEW_GATE --verdict CLEAR)
+assert_eq "152 a pipeline longer than a pipe buffer still works" "RED" "$(json_field "$out" nextPhase)"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"
