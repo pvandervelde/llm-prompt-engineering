@@ -656,6 +656,9 @@ copy_workflow_file() {
 copy_workflow_file "tools/workflow/workflow.sh" x
 copy_workflow_file "tools/workflow/workflow.ps1"
 copy_workflow_file "tools/workflow/migrate-assertions.sh" x
+# Agents read the record formats and checklists from these two.
+copy_workflow_file "tools/workflow/README.md"
+copy_workflow_file "tools/workflow/checklists.md"
 copy_workflow_file "tools/workflow/migrate-assertions.ps1"
 
 if [ -L "$FRAMEWORK_ROOT/tools/workflow/lib" ]; then

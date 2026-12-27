@@ -2,7 +2,7 @@
 description: Read-only pre-code adversarial gate over the design bundle. Checks architecture.md, responsibilities.md, assertions.md, vocabulary.md, constraints.md, and the Interface Designer's output for broken cross-references, boundary violations, unmeasurable targets, orphaned assertions, undefined vocabulary, and hidden dependencies. Invoked between Interface Designer and Doc Writer/Task Planner — before any test or code exists.
 name: "Design Reviewer"
 tools: [read, search, edit]
-model: Claude Sonnet 5 (copilot)
+model: GPT-6.2 Sol (copilot)
 tier: templated
 maxTurns: 30
 handoffs:
@@ -76,7 +76,8 @@ responsibility statement will not. Spend your effort on the former.
 
 ### Scope Boundaries
 
-**Review:** `docs/spec/assumptions.md`, `docs/spec/architecture.md`, `docs/spec/responsibilities.md`,
+**Review:** `docs/spec/cross-cutting.md`, `docs/spec/security-controls.md`,
+`docs/spec/assumptions.md`, `docs/spec/architecture.md`, `docs/spec/responsibilities.md`,
 `docs/spec/assertions.md`, `docs/spec/vocabulary.md`, `docs/spec/constraints.md`, and
 `docs/spec/interfaces/*.md` (the Interface Designer's output). If the task touches
 Frontend, also `docs/spec/ux/*.md`.
@@ -146,6 +147,18 @@ error behaviour are the ones to look for.
 - External behaviour stated as fact with no claim behind it is **Critical**.
 - A claim that is still `assumed`, and would change the design if false, is **Major**.
 - A choice the bundle leaves open but does not list under `## Open Decisions` is **Major**.
+
+### 7b. Cross-Cutting Questions Check
+
+Compare `docs/spec/cross-cutting.md` and `docs/spec/security-controls.md` with
+`tools/workflow/checklists.md`:
+
+- A design question with no answer, or an answer that is an intention and not a decision, is
+  **Critical**. So is an answer the rest of the bundle contradicts.
+- "Not applicable" for something the design plainly has (a stored record, a second instance, a
+  public endpoint) is **Critical**.
+- A required control with no row, or `not applicable` without a true reason, is **Critical**.
+- An answer that names no assertion is **Major**.
 
 ### 8. Generate Verdict
 

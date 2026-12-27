@@ -316,6 +316,7 @@ Once all issues exist and you have all issue numbers, do a second pass:
 `.llm/tasks.md` isn't in Git, so committed files refer to the issue, never to the task id.
 - Set `issue: "#N"` in the YAML block of each parent task.
 - For each `STUB(unassigned)` marker in the source that a task will implement, write the task's issue: `STUB(#N)`. Change only the comment.
+- For each `planned (unassigned)` row in `docs/spec/security-controls.md`, write `planned (#N)`: the issue of the first task that exposes what the control protects.
 
 ### Step 7: Summary Report
 
