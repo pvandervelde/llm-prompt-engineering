@@ -3,7 +3,7 @@
 # CI (.github/workflows/ci.yml) calls this same script, so a local pass and a
 # CI pass mean the same thing. Dev-only: never distributed to other repos.
 #
-# Usage: ./tools/check.sh [--strict]
+# Usage: ./scripts/check.sh [--strict]
 #   --strict  a check skipped because its tool is missing counts as a failure
 #
 # Logs: .llm/check/<check>.log   Exit code: 0 only if nothing failed.
@@ -50,12 +50,14 @@ check_shell_scripts() {
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
 
 start shell-scripts check_shell_scripts
+start copilot-agents ./scripts/sync-copilot-agents.sh --check
+start hooks bash tools/workflow/test/test-hooks.sh
 if [ "$WINDOWS" -eq 0 ]; then
   start workflow-bash bash tools/workflow/test/test-workflow.sh
   start install-bash bash tools/ai-bootstrap/test/test-install.sh
   start bootstrap-bash bash tools/ai-bootstrap/test/test-bootstrap.sh
 else
-  echo "NOTE  the bash suites run on Linux/macOS only"
+  echo "NOTE  the other bash suites run on Linux/macOS only"
 fi
 
 if command -v pwsh >/dev/null 2>&1; then
@@ -71,12 +73,6 @@ else
   skip install-pwsh "pwsh not installed"
   skip workflow-pwsh "pwsh not installed"
   skip bootstrap-pwsh "pwsh not installed"
-fi
-
-if command -v node >/dev/null 2>&1; then
-  start test-immutability-hook node --test .claude/hooks/test-immutability-guard.test.mjs
-else
-  skip test-immutability-hook "node not installed"
 fi
 
 FAILED=()

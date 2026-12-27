@@ -57,7 +57,7 @@ try {
     $engine = @(git -C $fw ls-files tools/workflow)
     $names = [string[]]@(git -C $repo ls-files -co | Where-Object { $_ -notlike "src/*" -and $engine -cnotcontains $_ })
     [Array]::Sort($names, [StringComparer]::Ordinal)
-    Assert-Same "02 adds exactly the documented files" ".githooks/commit-msg .githooks/pre-commit .llm/tasks.md .tech-decisions.yml AGENTS.md docs/adr/ADR_TEMPLATE.md tools/workflow/framework.lock workflow/pipelines.yml" ($names -join " ")
+    Assert-Same "02 adds exactly the documented files" ".claude/settings.json .githooks/commit-msg .githooks/pre-commit .githooks/pre-push .llm/tasks.md .tech-decisions.yml AGENTS.md docs/adr/ADR_TEMPLATE.md tools/workflow/framework.lock workflow/pipelines.yml" ($names -join " ")
     Assert-Has "03 finds a toolchain below the root" (Get-Text ".tech-decisions.yml") "toolchains:`n  default: dotnet`n"
     Assert-Has "04 ends with what is left to do" $out "FAIL  ci: no CI configuration found"
     Assert-Same "05 turns its hooks on" ".githooks" (git -C $repo config core.hooksPath)
@@ -144,20 +144,33 @@ try {
     Assert-Has "26 and says why" $out "older than the version this repository uses"
     git -C $fw checkout -q main
 
+    # The version before pre-push existed: its files and its lock lack that hook.
+    New-Repo "hooks"; Invoke-Boot "init"
+    Remove-Item "$repo/.githooks/pre-push"
+    $lock = @(Get-Content "$repo/tools/workflow/framework.lock" | Where-Object { $_ -notlike "*pre-push" })
+    [System.IO.File]::WriteAllText("$repo/tools/workflow/framework.lock", ($lock -join "`n") + "`n")
+    [System.IO.File]::WriteAllText("$repo/.claude/settings.json", "{}")
+    Invoke-Boot "update"
+    Assert-Same "27 a hook that is new in the framework is added" "True" (Test-Path "$repo/.githooks/pre-push")
+    Assert-Has "28 missing Claude Code hooks are reported, not added" "$out $(Get-Text ".claude/settings.json")" "missing  the workflow's hooks in .claude/settings.json"
+    Remove-Item "$repo/.githooks/pre-push"
+    Invoke-Boot "update"; Invoke-Boot "update"
+    Assert-Same "29 a hook that was removed is not put back" "False" (Test-Path "$repo/.githooks/pre-push")
+
     Write-Host "safety"
     Invoke-Boot "init" -From $scratch
-    Assert-Has "27 refuses outside a git repository" "$code $out" "1 error: not in a git repository"
+    Assert-Has "30 refuses outside a git repository" "$code $out" "1 error: not in a git repository"
     Invoke-Boot "init" -From $fw
-    Assert-Has "28 refuses to run on the framework itself" "$code $out" "1 error: this is the framework's own repository"
+    Assert-Has "31 refuses to run on the framework itself" "$code $out" "1 error: this is the framework's own repository"
     New-Repo "linked"
     Add-Text "$scratch/secret" "secret"
     $linked = $true
     try { New-Item -ItemType SymbolicLink -Path "$fw/tools/workflow/lib/link.sh" -Target "$scratch/secret" | Out-Null } catch { $linked = $false }
     if ($linked) {
         Invoke-Boot "init"
-        Assert-Has "29 never follows a symlink in the framework" "$code $out" "1 error: refusing to follow symlink"
-        Assert-Same "30 and writes nothing" "" (Get-Changes)
-    } else { Write-Host "  SKIP: 29-30, this account cannot create symlinks" }
+        Assert-Has "32 never follows a symlink in the framework" "$code $out" "1 error: refusing to follow symlink"
+        Assert-Same "33 and writes nothing" "" (Get-Changes)
+    } else { Write-Host "  SKIP: 32-33, this account cannot create symlinks" }
 } finally {
     Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
 }

@@ -10,10 +10,11 @@ Thank you for your interest in contributing to this project! This guide will hel
 ## Project Structure
 
 - **`claude-agents/`**: Claude Code agent definitions (full TDD + infrastructure pipeline)
-- **`agents/`**: GitHub Copilot agent definitions (`*.agent.md` mirrors of `claude-agents/`)
+- **`agents/`**: GitHub Copilot agent definitions (`*.agent.md`, mostly generated from `claude-agents/`)
 - **`workflow/`**: `pipelines.yml` — the declarative pipeline schema the workflow engine reads
 - **`tools/workflow/`**: The `workflow` CLI engine (PowerShell and Bash) that drives phase sequencing and gating
 - **`tools/ai-bootstrap/`**: Global installer (`install.sh`/`.ps1`) and per-repo bootstrap scripts (`bootstrap-ai-repo.*`)
+- **`scripts/`**: This repository's own scripts, such as `check.sh`. Never distributed, unlike `tools/`
 - **`prompts/`**: Reusable prompt templates for repository analysis and group review
 - **`catalog/`**: Codebase catalog generator (symbol index for agents)
 
@@ -21,18 +22,22 @@ Thank you for your interest in contributing to this project! This guide will hel
 
 ### Adding or Changing an Agent
 
-1. Claude Code agents live in `claude-agents/*.md`; their Copilot mirrors live in
-   `agents/*.agent.md`. Keep both in sync when an agent's responsibilities or pipeline
-   position change.
-2. Update [claude-agents/README.md](./claude-agents/README.md) if you add a new agent or
+1. Change the instructions in `claude-agents/<name>.md`, then run
+   `./scripts/sync-copilot-agents.sh`. It rewrites the text of `agents/<name>.agent.md`; CI fails
+   if you forget. The frontmatter of the Copilot file (model, tools, handoffs) is written by
+   hand and kept. Where Copilot really needs other text, add it to `translate` in the script.
+2. The agents that exist only for Copilot (such as `reviewer` and `tracker`) are edited in
+   `agents/` directly.
+3. Update [claude-agents/README.md](./claude-agents/README.md) if you add a new agent or
    change the pipeline graph.
 
 ### Modifying the Workflow Engine
 
 1. `tools/workflow/workflow.sh` and `workflow.ps1` must stay behaviorally identical —
    same commands, same JSON output.
-2. Run the test harness under `tools/workflow/test/` before submitting.
-3. Update `workflow/pipelines.yml` and [workflow/README.md](./workflow/README.md) if you
+2. `tools/workflow/hook.sh` is Bash only, because git runs hooks with Bash on every system.
+3. Run the test harness under `tools/workflow/test/` before submitting.
+4. Update `workflow/pipelines.yml` and [workflow/README.md](./workflow/README.md) if you
    change phase sequencing or gate thresholds.
 
 ### Modifying Bootstrap / Installer Scripts
@@ -55,12 +60,10 @@ Thank you for your interest in contributing to this project! This guide will hel
 
 Before submitting changes:
 
-1. Run `./tools/check.sh` (Git Bash on Windows). It runs the same checks as CI, prints a
+1. Run `./scripts/check.sh` (Git Bash on Windows). It runs the same checks as CI, prints a
    pass/fail summary, and writes one log per check to `.llm/check/`. A check whose tool is
    missing is reported as skipped; CI uses `--strict`, which treats a skip as a failure
-2. Verify any new or changed agent file still mirrors correctly between `agents/` and
-   `claude-agents/`
-3. Test any new prompts with your preferred LLM tool
+2. Test any new prompts with your preferred LLM tool
 
 ## Submitting Changes
 

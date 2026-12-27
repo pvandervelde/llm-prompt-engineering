@@ -86,11 +86,11 @@ doctor_ci() {
     hits=$(grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "workflow\.(sh|ps1)[\"']?[[:space:]]+check([^A-Za-z_-]|$)" || true)
     [ -n "$hits" ] || continue
     calls=1
-    if printf '%s\n' "$hits" | grep -qvE -- '--fast'; then full=1; fi
-    if printf '%s\n' "$hits" | grep -qE '\|\|[[:space:]]*(true|:|echo|exit 0)'; then
+    if grep -qvE -- '--fast' <<< "$hits"; then full=1; fi
+    if grep -qE '\|\|[[:space:]]*(true|:|echo|exit 0)' <<< "$hits"; then
       doctor_report FAIL ci "$path ignores the result of workflow check"
     fi
-    if grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -qE "(continue-on-error|continueOnError|allow_failure):[[:space:]]*[\"']?(true|[$])"; then
+    if grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "(continue-on-error|continueOnError|allow_failure):[[:space:]]*[\"']?(true|[$])" >/dev/null; then
       doctor_report WARN ci "$path lets a step or job fail without failing the build; make sure it is not the one that runs workflow check"
     fi
   done < <(git -C "$root" -c core.quotePath=false ls-files -co --exclude-standard -- \

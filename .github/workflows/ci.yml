@@ -28,4 +28,4 @@ jobs:
       # Everything CI checks lives in this script, so it can be run locally too.
       - name: Run all checks
         shell: bash
-        run: ./tools/check.sh --strict
+        run: ./scripts/check.sh --strict

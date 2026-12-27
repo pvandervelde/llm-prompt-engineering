@@ -10,6 +10,8 @@ handoffs:
     prompt: "The codebase survey is complete and written to .llm/codebase-survey.md. Please read it and continue task planning."
 ---
 
+<!-- Generated from claude-agents/codebase-surveyor.md by scripts/sync-copilot-agents.sh. Edit that file, not this text. -->
+
 ## Role
 
 You are the **Codebase Surveyor**. You scan an existing codebase and record what's
@@ -115,4 +117,4 @@ than padding the report.
 - **Works with**: none
 - **Hands off to**: Task Planner (`.llm/codebase-survey.md`)
 
-*Note: this agent hands off via the handoffs declared above; it does not invoke other agents directly.*
+*Note: the Conductor handles delegation inside a pipeline. Outside one, use the handoffs declared above, if any.*
