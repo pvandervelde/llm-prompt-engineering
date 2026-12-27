@@ -70,12 +70,14 @@ block, stop and ask the user. Write the resolved stack's commands and that engin
 Write the rest under `## Context`, as subsections — the engine leaves this section's shape
 to you since it differs by pipeline:
 
-**Software** (`### Relevant Assertions`, `### Interface Contract`, `### Catalog Slice`,
+**Software** (`### Relevant Assertions`, `### External Behaviour`, `### Interface Contract`, `### Catalog Slice`,
 `### Security Rules`): run `workflow context --module <this task's module>` (the same
 module name responsibilities.md and the task's spec references use) to get this task's
 assertions pre-filtered and pre-tagged — do not read or filter `docs/spec/assertions.md`
 yourself, the engine already resolved that. Write `None found for this module.` if the
-returned list is empty. (For the security-tagged subset passed to Security Reviewer later,
+returned list is empty. The same output's `external` list is `### External Behaviour`: copy each
+claim with its status and source, for this module and any other the task's `externalRefs`
+name. Include the task's open decisions there too. (For the security-tagged subset passed to Security Reviewer later,
 re-run with `--agent security-reviewer`; don't re-filter the full list by hand.) Read the
 task's interface spec file; keep only type/struct/enum
 declarations, function signatures, and error variants (no prose, no examples). Read
@@ -155,7 +157,8 @@ Loop:
 
    ## Context
    <the ## Context section's subsections relevant to this agent and pipeline — e.g.
-   Relevant Assertions (security-tagged subset only, for Security Reviewer), Interface
+   Relevant Assertions (security-tagged subset only, for Security Reviewer), External
+   Behaviour (Tester, Coder, Security Reviewer, Verifier), Interface
    Contract, Catalog Slice (Coder only), Security Rules (Coder, Tester, Security Reviewer,
    and Verifier — Security Reviewer's and Verifier's own files assume this is already
    injected and explicitly tell them not to re-read constraints.md/security-controls.md
@@ -192,13 +195,20 @@ Loop:
    your own judgment. Resume (re-run this loop from step 1) once the user confirms the
    blocker is resolved.
 
+**When an agent reports that a source contradicts the spec**, gate its phase as `BLOCKED` and
+relay the quoted source. Once the user agrees, have the Software Architect correct the spec and
+the claim. If tests already exist, dispatch the Tester to correct them before you re-dispatch
+the paused phase, and record both under `## Existing Work`. Never ask the Coder to work around
+a wrong spec or a wrong test.
+
 ## Step 3a. The RUN Phase
 
 Run `workflow run`. It runs the full checks, scans for stubs, runs the smoke command, then
 the demo of every finished slice and this one. Its exit codes are the verdict, so
 `workflow gate` refuses this phase.
 
-- `ADVANCE` → continue the loop.
+- `ADVANCE` → continue the loop. Keep the `assumed` list: these are external claims nobody has
+  verified.
 - `FAIL` → relay the names in `failed` and the relevant output from `.llm/run/<name>.log`,
   and stop, as for any other failed gate. After the fix, run `workflow run` again. Never
   edit a check, demo or `run` setting to get past a failure.
@@ -209,7 +219,8 @@ the demo of every finished slice and this one. Its exit codes are the verdict, s
 
 Run `workflow complete --task <id>`. If it reports unticked items, relay them: either the
 work is missing or the list is wrong, and that is not yours to decide. If the last gate's `onPass` was `"open-pr"`, open the
-PR now. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
+PR now. If any external claims are still `assumed`, list them in the PR description with what
+goes wrong if each is false, and point them out in your summary. Delete the task branch after merge (`git branch -d <branch>`). Report a summary to
 the user: what was implemented, test/audit/security evidence, the PR link.
 
 ## Step 5. Release Check

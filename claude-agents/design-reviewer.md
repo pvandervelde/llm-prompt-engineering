@@ -73,7 +73,7 @@ responsibility statement will not. Spend your effort on the former.
 
 ### Scope Boundaries
 
-**Review:** `docs/spec/architecture.md`, `docs/spec/responsibilities.md`,
+**Review:** `docs/spec/assumptions.md`, `docs/spec/architecture.md`, `docs/spec/responsibilities.md`,
 `docs/spec/assertions.md`, `docs/spec/vocabulary.md`, `docs/spec/constraints.md`, and
 `docs/spec/interfaces/*.md` (the Interface Designer's output). If the task touches
 Frontend, also `docs/spec/ux/*.md`.
@@ -132,6 +132,17 @@ For every quality target in `constraints.md` or referenced from `architecture.md
 minimums, latency budgets, mutation score targets), confirm it is a number or a named
 threshold resolvable in `.tech-decisions.yml`. A target stated only in prose with no number
 and no resolvable threshold is **Critical** — nothing downstream can gate on it.
+
+### 7a. External Claims Check
+
+For every outside system named in `architecture.md` or `docs/spec/interfaces/*.md`, confirm
+that the behaviour the design relies on is recorded as `EXT-NNNN` claims in
+`docs/spec/assumptions.md`. Statements about ordering, paging, limits, retries, consistency or
+error behaviour are the ones to look for.
+
+- External behaviour stated as fact with no claim behind it is **Critical**.
+- A claim that is still `assumed`, and would change the design if false, is **Major**.
+- A choice the bundle leaves open but does not list under `## Open Decisions` is **Major**.
 
 ### 8. Generate Verdict
 
