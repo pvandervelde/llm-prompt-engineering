@@ -5,9 +5,8 @@ This directory contains two distinct kinds of script, serving two distinct jobs:
 - **`install.*`** — global, one-time: copies this repo's own agent/skill definitions onto
   your machine (`~/.claude`, `~/.copilot`), so your AI tools can see them. Run from inside
   this repo's checkout; where you run it from has no bearing on which repo gets configured.
-- **`bootstrap-ai-repo.*`** — per-target-repo: configures *whatever repo you're currently
-  standing in* for AI-assisted development (`AGENTS.md`, git hooks, `.tech-decisions.yml`,
-  etc.). This is the one documented in most of the rest of this file.
+- **`bootstrap-ai-repo.*`** — per-target-repo: sets up *whatever repo you're currently
+  standing in* for the workflow, and updates it later.
 
 ## Install Agent/Skill Definitions (`install.sh` / `install.ps1`)
 
@@ -38,54 +37,63 @@ any symlink found in the source tree (`agents/`, `claude-agents/`, or `skills/`)
 entry is rejected with an error rather than dereferenced, closing off a path by which a
 planted symlink could cause an unrelated file to be copied into `~/.claude` or `~/.copilot`.
 
-## Bootstrap a Target Repo (`bootstrap-ai-repo.sh` / `bootstrap-ai-repo.ps1`)
+## Set Up a Repo (`bootstrap-ai-repo.sh` / `bootstrap-ai-repo.ps1`)
 
-Choose your platform:
-
-### Windows / PowerShell
-
-```powershell
-.\tools\ai-bootstrap\bootstrap-ai-repo.ps1
-```
-
-### Linux / macOS / Bash
+Run it from anywhere inside the repo you want to set up, new or existing:
 
 ```bash
-./tools/ai-bootstrap/bootstrap-ai-repo.sh
+# Linux / macOS / Git Bash
+<framework checkout>/tools/ai-bootstrap/bootstrap-ai-repo.sh
+
+# Windows PowerShell
+<framework checkout>\tools\ai-bootstrap\bootstrap-ai-repo.ps1
 ```
 
-### Force Overwrite Existing Files
+`init` (the default) adds only what is missing and never overwrites a file:
 
-```powershell
-# PowerShell
-.\tools\ai-bootstrap\bootstrap-ai-repo.ps1 -Force
+- **`.tech-decisions.yml`**, filled in for the languages it finds anywhere in the repo
+- **`AGENTS.md`**, `docs/adr/ADR_TEMPLATE.md` and an empty `.llm/tasks.md`
+- **The workflow engine** in `tools/workflow/`, and `workflow/pipelines.yml`
+- **Git hooks** in `.githooks/`, unless the repo already has hooks (`core.hooksPath` or its own
+  files in `.git/hooks`), which are left in charge
 
-# Bash
-./tools/ai-bootstrap/bootstrap-ai-repo.sh --force
+It ends with [`workflow doctor`](../workflow/README.md#doctor---remote), which lists what is left
+for you to do. In most repos that is:
+
+1. Set `run.smoke` in `.tech-decisions.yml` to a command that starts and exercises the application.
+2. Add `bash tools/workflow/workflow.sh check` to CI, and require it to merge. This script never
+   writes CI files: they belong to your repo or its template.
+
+[files.md](../workflow/files.md) explains every file: what it is for, who writes it, and whether
+you may change it.
+
+## Update a Repo
+
+Pull this framework, then run from the repo:
+
+```bash
+<framework checkout>/tools/ai-bootstrap/bootstrap-ai-repo.sh update
 ```
 
-## What the Bootstrap Script Does
+| Files | What update does |
+|---|---|
+| Engine (`tools/workflow/`) | Replaces them. If one was edited in the repo, it stops without writing anything and names the file. `--discard-local` (`-DiscardLocal`) replaces it anyway |
+| `workflow/pipelines.yml`, `.githooks/` | Replaces them while you haven't changed them. Otherwise it keeps yours and says when the framework's version changed |
+| `.tech-decisions.yml`, `AGENTS.md`, `.llm/` | Never touches them. It names any block the engine reads that `.tech-decisions.yml` lacks |
 
-The bootstrap scripts automate the following setup steps:
+`tools/workflow/framework.lock` records the installed version; commit it. Update refuses to run
+from a framework checkout older than that version. Repos set up before this file existed can be
+updated too: their files are recognised from the framework's git history, so use a full clone.
 
-### 1. AI Memory Structure
+`--force` (`-Force`) used to overwrite everything, including your settings. It now means `update`.
 
-- Creates `docs/adr/` (Architecture Decision Records)
-- Creates `docs/standards/` (Coding standards)
-- Creates `.githooks/` (Git hooks)
-- Generates `AGENTS.md` (AI agent guidelines)
+## Templates
 
-### 2. Git Hooks
+`templates/` holds the starter files, once, for both scripts. A repository template can copy
+`templates/tech-decisions.yml` to `.tech-decisions.yml` as it is: it is valid without any
+substitution, and the engine detects the toolchain from the files in the repo.
 
-- Pre-commit: Format checks, linting, secrets detection
-- Commit-msg: Conventional commit format validation
-- Pre-push: Branch and history checks
-
-### 3. Technology Decision Registry
-
-- Creates `.tech-decisions.yml`
-- Documents tech stack choices
-- Tracks decision rationale
+## `.tech-decisions.yml`
 
 `.tech-decisions.yml` also carries several blocks read by the workflow engine
 (`tools/workflow/`, see [tools/workflow/README.md](../workflow/README.md)) rather than by
@@ -105,144 +113,6 @@ Apart from `run`, they ship with the generic defaults (or, for `criticality`/`cl
 empty/example globs) shown in the generated file's comments — customize the glob lists for
 your own repo's directory layout; an empty or missing mapping is a valid, safe default
 (`ambiguous`/`domain_logic`/no forced elevation), not an error.
-
-### 4. Workflow Engine
-
-- Copies `tools/workflow/workflow.sh`/`.ps1` + `lib/` and `workflow/pipelines.yml` into
-  the target repo — the engine resolves both relative to *that* repo's own git root (see
-  `tools/workflow/README.md`), so they have to actually live there, not just globally
-- Skipped (per file, with a notice) if the destination already exists, same as
-  `.tech-decisions.yml` — pass `--force`/`-Force` to re-sync after a framework update
-- `conductor.md`/`conductor.agent.md` depend on this step; without it, `workflow <command>`
-  has nothing to invoke in the bootstrapped repo
-
-### 5. Task Tracking Setup (Optional)
-
-- Creates `.llm/tasks.md` template
-- Agents (Planner, Coder, Conductor, ...) read and parse this format directly
-- Tasks are stored as Markdown checklist items
-
-This script does not generate CI configuration. A repo is not assumed to be
-hosted on GitHub, nor to be CI-less — pipeline gating (assertion coverage,
-traceability, mutation score, etc.) is guidance for wiring into whatever CI
-the repo already has, not a file this script writes for you.
-
-## Task Tracking Details
-
-### Task Tracking (.llm/tasks.md)
-
-1. **Planner agent** creates/updates `.llm/tasks.md`
-2. **Conductor** resolves the next ready task via `workflow tasks next` — the next task
-   whose dependencies are satisfied in `.llm/tasks.md`'s dependency graph, not simply the
-   first unchecked checkbox — and dispatches the **Coder agent** to execute it
-
-**Markdown Format Example:**
-
-```markdown
-# Implementation Tasks
-
-## Project Context
-- Architecture: Hexagonal
-- Testing: TDD with Jest
-
-## Task List
-
-- [ ] 1.0 Implement Core Types
-  - Context: Foundation for all tasks
-  - File: src/core/types.ts
-  - [ ] 1.1 Implement Result<T, E> type
-  - [ ] 1.2 Implement validation types
-```
-
-### Reading Tasks
-
-Agents follow this process:
-
-1. **Check for `.llm/tasks.md`**
-   - If exists → parse Markdown format
-   - If not → ask user to create it
-
-## Files in This Directory
-
-- **install.ps1** - PowerShell global installer (agent/skill definitions -> `~/.claude`, `~/.copilot`)
-- **install.sh** - Bash global installer (agent/skill definitions -> `~/.claude`, `~/.copilot`)
-- **bootstrap-ai-repo.ps1** - PowerShell bootstrap script (Windows) — configures a target repo
-- **bootstrap-ai-repo.sh** - Bash bootstrap script (Linux/macOS) — configures a target repo
-- **README.md** - This file
-
-## Next Steps After Bootstrap
-
-1. **Review Generated Files:**
-   - `AGENTS.md` - AI agent guidelines
-   - `.tech-decisions.yml` - Technology choices
-   - `docs/constraints.md` - Project rules
-
-2. **Create Your First ADR:**
-   - Copy `docs/adr/ADR_TEMPLATE.md`
-   - Create `docs/adr/ADR-0001-[decision].md`
-   - Document a key architectural decision
-
-3. **Customize Task Tracking:**
-   - Edit `.llm/tasks.md` with your project tasks
-   - Update task format with project-specific sections
-
-4. **Test the Setup:**
-   - Make a small change
-   - Commit with conventional commit format
-   - Verify hooks run successfully
-
-5. **Re-run After Updating:**
-   - Run `./bootstrap-ai-repo.ps1 -Force` to re-apply after upgrading the framework
-
-## Task Format Reference
-
-### Markdown Format (.llm/tasks.md)
-
-```markdown
-# Implementation Tasks
-
-## Project Context
-- [Key architectural detail]: [Description]
-
-## Shared Types Registry
-- [Type name]: [Usage/purpose]
-
-## Rules & Tips
-- [Discovered pattern]: [Details]
-
-## Task List
-
-- [ ] 1.0 Parent Task
-  - Context:
-    - [Background/why this matters]
-    - [File locations]
-    - [Dependencies]
-  - Assertions: [Testing requirements]
-  - [ ] 1.1 Subtask
-  - [ ] 1.2 Subtask
-```
-
-## Troubleshooting
-
-### Tasks Not Being Found
-
-1. Check `.llm/tasks.md` exists: `ls .llm/tasks.md`
-2. Verify format is correct (checklist items with `- [ ]`)
-
-### Git Hooks Not Running
-
-```bash
-# Ensure .git/hooks is configured
-git config core.hooksPath .githooks
-
-# Make scripts executable
-chmod +x .githooks/pre-commit
-chmod +x .githooks/commit-msg
-chmod +x .githooks/pre-push
-
-# Test hook
-./.githooks/pre-commit
-```
 
 ## Integration with the Agent Pipeline
 

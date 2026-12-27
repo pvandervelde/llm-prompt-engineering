@@ -54,12 +54,13 @@ pass `--force` (bash) or `-Force` (PowerShell). Set `$COPILOT_HOME` to install C
 somewhere other than `~/.copilot`. See [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md)
 for details.
 
-## Bootstrap a Repo
+## Set Up a Repo
 
-Separately, `tools/ai-bootstrap/bootstrap-ai-repo.*` configures *whatever repo you're
-currently standing in* for AI-assisted development (`AGENTS.md`, git hooks,
-`.tech-decisions.yml`, etc.) — a different job from installing this framework's own agent
-definitions above. See [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md).
+Separately, run `tools/ai-bootstrap/bootstrap-ai-repo.sh` (`.ps1` on Windows) from inside the repo
+you want to work on. It adds what is missing, overwrites nothing, and lists what is left to do.
+After pulling a newer version of this framework, run it again with `update`. See
+[tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md), and
+[tools/workflow/files.md](./tools/workflow/files.md) for what each file is for.
 
 ## Drive a Task Through the Agent Pipeline
 
@@ -116,6 +117,7 @@ exactly the context it needs, pre-extracted from your spec and `.tech-decisions.
 - [claude-agents/README.md](./claude-agents/README.md) - Full agent roster and pipeline graph (software + infrastructure)
 - [workflow/README.md](./workflow/README.md) - Pipeline schema (`pipelines.yml`) reference
 - [tools/workflow/README.md](./tools/workflow/README.md) - `workflow` CLI command reference
+- [tools/workflow/files.md](./tools/workflow/files.md) - Every file the workflow uses: purpose, owner, and whether update changes it
 - [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md) - Global install + per-repo bootstrap scripts, including the `.tech-decisions.yml` blocks the engine reads
 
 ### Prompt Templates
