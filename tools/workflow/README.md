@@ -676,7 +676,8 @@ on one at a time.
 3. **Trial a gate** in a job that isn't required to merge. With `ci.result_job` set, put it in a
    separate workflow file, because the result job must need every job in its own workflow.
 4. **Require it** once it passes on a few pull requests: add it to `gates.required`, and have a
-   repository admin make the job a required check.
+   repository admin make the job a required check. With `ci.workflow` set, first move the step into
+   that workflow, in a job the result job needs; `doctor` looks for required gates only there.
 
 Some gates judge what was already there, so prepare for that. Suggested order:
 
