@@ -285,6 +285,7 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 | `test/red-green-integrity` | A commit other than a `test:` commit changes or deletes an existing test |
 | `quality/coverage-ratchet` | Line coverage is lower than at the merge base |
 | `quality/mutation` | The mutation score of the changed source files is below a target |
+| `security/findings` | A scanner report has an open Critical or High finding |
 
 **`spec/assertion-coverage`**
 
@@ -361,6 +362,25 @@ or StrykerJS (`reports/mutation/mutation.json` by default).
   everything that changed.
 - When no source file changed, it passes without a report.
 - The Bash version needs `jq`.
+
+**`security/findings`** reads SARIF 2.1.0 reports that your scanners make in the CI job (Semgrep,
+Trivy, CodeQL and others write it). It never reads the Security Reviewer's report.
+
+```yaml
+gates:
+  security:
+    reports: [results/semgrep.sarif, results/trivy.sarif]
+```
+
+- A finding counts when its rule's `security-severity` is 7.0 or more (High or Critical, as GitHub
+  grades it). A finding without a score counts when its level is `error`.
+- A finding the report marks as suppressed, and not rejected or under review, is resolved. That
+  includes in-source suppressions such as `nosemgrep`, so review those.
+- It looks at every finding in the report, not only those in changed files.
+- A missing, committed or unreadable report fails, and so does a scan that says it didn't finish.
+- The Bash version needs `jq`.
+
+If GitHub code scanning is on, its merge protection covers the same ground without this gate.
 
 **Requiring gates.** List the ones you use, on one line, and `doctor` fails when CI doesn't run
 them:

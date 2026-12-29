@@ -2,7 +2,7 @@
 # files and git history, never an agent's report, and fails when its input is
 # missing. Mirrors gates.sh. Dot-sourced by workflow.ps1 after Run.ps1.
 
-$GateNames = @("spec/assertion-coverage", "spec/traceability", "test/red-green-integrity", "quality/coverage-ratchet", "quality/mutation")
+$GateNames = @("spec/assertion-coverage", "spec/traceability", "test/red-green-integrity", "quality/coverage-ratchet", "quality/mutation", "security/findings")
 
 # Returns the merge base with --base, or with the branch the pull request targets.
 # Writes why it can't to the log and returns "".
@@ -343,6 +343,63 @@ function Test-GateMutation {
     return $ok
 }
 
+# One line per open finding of one SARIF report that is Critical or High. A rule's
+# security-severity of 7.0 or more is; without a score, level "error" is.
+# Suppressed results are resolved. Throws if the report can't be trusted.
+function Get-GateFindings {
+    param([string]$Path)
+    $data = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ($data.version -cne "2.1.0" -or @($data.runs | Where-Object { $_ }).Count -eq 0) { throw "not a SARIF 2.1.0 report with a run" }
+    foreach ($run in @($data.runs)) {
+        if (@($run.invocations | Where-Object { $_.executionSuccessful -eq $false }).Count -gt 0) { throw "the scan did not finish" }
+        if ($null -eq $run.PSObject.Properties["results"]) { throw "a run has no results list" }
+        $rules = @{}
+        foreach ($rule in @(@($run.tool.driver.rules) + @($run.tool.extensions | ForEach-Object { $_.rules }) | Where-Object { $_ })) { $rules["$($rule.id)"] = $rule }
+        foreach ($result in @($run.results | Where-Object { $_ })) {
+            if ($result.kind -and $result.kind -cne "fail") { continue }
+            $suppressions = @($result.suppressions | Where-Object { $_ })
+            if ($suppressions.Count -gt 0 -and @($suppressions | Where-Object { $_.status -and $_.status -cne "accepted" }).Count -eq 0) { continue }
+            $id = "$($result.ruleId)"
+            if (-not $id) { $id = "$($result.rule.id)" }
+            if (-not $id -and $null -ne $result.ruleIndex -and $result.ruleIndex -ge 0) { $id = "$(@($run.tool.driver.rules)[$result.ruleIndex].id)" }
+            $rule = $null
+            if ($id) { $rule = $rules[$id]; if (-not $rule) { $rule = $rules[($id -split '/')[0]] } }
+            $score = $null
+            if ($rule) { $score = $rule.properties.'security-severity' }
+            if ($null -eq $score) { $score = $result.properties.'security-severity' }
+            $level = "$($result.level)"
+            if (-not $level -and $rule) { $level = "$($rule.defaultConfiguration.level)" }
+            if (-not $level) { $level = "warning" }
+            if ($null -ne $score) { if ([double]::Parse("$score", [Globalization.CultureInfo]::InvariantCulture) -lt 7) { continue } }
+            elseif ($level -cne "error") { continue }
+            $where = @($result.locations)[0].physicalLocation
+            $name = if ($id) { $id } else { "no rule" }
+            $why = if ($null -ne $score) { $score } else { $level }
+            $uri = if ($where.artifactLocation.uri) { $where.artifactLocation.uri } else { "?" }
+            $line = if ($where.region.startLine) { $where.region.startLine } else { "?" }
+            "$name ($why) at ${uri}:$line"
+        }
+    }
+}
+
+# No open Critical or High finding in any report that gates.security.reports names.
+function Test-GateSecurity {
+    param([string]$TechFile, [string]$Log)
+    $raw = Get-TechRaw -Path $TechFile -Block "gates" -Key "reports" -Sub "security"
+    $reports = @()
+    if ($raw) { $reports = @(Split-InlineList $raw | Where-Object { $_ -cne "null" }) }
+    if ($reports.Count -eq 0) { Add-Content $Log "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes, on one line"; return $false }
+    $ok = $true
+    foreach ($path in $reports) {
+        $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($script:StepRoot, $path))
+        if (-not (Test-GateFresh -Full $full -Name $path -Log $Log)) { $ok = $false; continue }
+        try { $found = @(Get-GateFindings $full) }
+        catch { Add-Content $Log "$($_.Exception.Message)`n$path can't be read as a SARIF report"; $ok = $false; continue }
+        if ($found.Count -gt 0) { Add-Content $Log $found; $ok = $false }
+    }
+    return $ok
+}
+
 function Invoke-GateStep {
     param([string]$Name, [string]$TechFile, [string]$Base)
     $log = Join-Path $script:StepLogDir "$($Name.Replace('/', '-')).log"
@@ -354,6 +411,7 @@ function Invoke-GateStep {
         "test/red-green-integrity" { $ok = Test-GateRedGreen -TechFile $TechFile -Base $Base -Log $log }
         "quality/coverage-ratchet" { $ok = Test-GateCoverage -TechFile $TechFile -Log $log }
         "quality/mutation" { $ok = Test-GateMutation -TechFile $TechFile -Base $Base -Log $log }
+        "security/findings" { $ok = Test-GateSecurity -TechFile $TechFile -Log $log }
     }
     Add-StepResult -Name $Name -ExitCode $(if ($ok) { 0 } else { 1 })
 }
