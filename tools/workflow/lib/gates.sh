@@ -59,7 +59,7 @@ gate_tested_ids() {
     while IFS= read -r path; do
       case "$path" in *.md) continue ;; esac
       if is_test "$path" && [ -f "$ROOT_DIR/$path" ]; then
-        grep -vE '^[[:space:]]*(//|/[*]|[*]|<!--|#($|[^[!]))' "$ROOT_DIR/$path" || true
+        grep -avE '^[[:space:]]*(//|/[*]|[*]|<!--|#($|[^[!]))' "$ROOT_DIR/$path" || true
       fi
     done < <(git -C "$ROOT_DIR" -c core.quotePath=false ls-files -co --exclude-standard)
   } | { grep -aoiE 'assert[-_]?[0-9]+' || true; } | sed -E 's/^[^0-9]+//' | sort -u | tr '\n' ' '
