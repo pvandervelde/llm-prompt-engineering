@@ -62,31 +62,55 @@ After pulling a newer version of this framework, run it again with `update`. See
 [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md), and
 [tools/workflow/files.md](./tools/workflow/files.md) for what each file is for.
 
-## Drive a Task Through the Agent Pipeline
+## Use the Agents
 
-Once the two steps above are done — agent definitions installed globally, target repo
-bootstrapped — invoke the **Conductor** agent (Claude Code) or its Copilot equivalent and
-give it a task. It does the rest: resolves the branch, works out which pipeline applies
-(software or infrastructure), and drives every phase (test → implement → refactor →
-audit/security → document → verify) by calling the workflow engine for every decision a
-human would otherwise have to make by reading prose:
+Work in the repo you set up, not in this one. You plan with a few agents, then the **Conductor**
+builds the plan.
 
-```bash
-# The Conductor calls this directly — you normally never run it by hand.
-# Shown here to make the contract explicit:
-./tools/workflow/workflow.sh init --task 123 --pipeline software
-./tools/workflow/workflow.sh next
-./tools/workflow/workflow.sh gate --phase RED --verdict done
-```
+### Before the first task
 
-(`workflow.ps1` on Windows is a drop-in equivalent — same commands, same JSON output.)
+- Set `run.smoke` in `.tech-decisions.yml` to a command that starts and exercises the application,
+  or `run.not_runnable` to the reason there is none. Until then every software task pauses at `RUN`.
+- Name your issue tracker in `AGENTS.md`. Every task is linked to an issue.
+- Run `bash tools/workflow/workflow.sh doctor` to see what else is missing.
 
-Each phase dispatches a specialized subagent (Tester, Coder, Security Reviewer, ...) with
-exactly the context it needs, pre-extracted from your spec and `.tech-decisions.yml`. See:
+### 1. Plan
 
-- [claude-agents/README.md](./claude-agents/README.md) — the full agent roster and pipeline graph
-- [workflow/README.md](./workflow/README.md) — the pipeline schema (`pipelines.yml`) the engine reads
-- [tools/workflow/README.md](./tools/workflow/README.md) — the `workflow` CLI's full command reference
+Ask for these agents in order, and review each result before you go on. For example: "Use the Task
+Planner agent to plan the sign-in feature from docs/spec."
+
+| Agent | Gives you |
+|---|---|
+| Requirements Analyst | What the product must do, and what is out of scope |
+| Software Architect | The design, and the behaviour the tests must prove |
+| Interface Designer | Types and contracts |
+| Design Reviewer | Problems in the design, before there is any code |
+| Doc Writer, in DRAFT mode | Draft user documentation, which exposes gaps in the spec |
+| Task Planner | The task plan, `.llm/tasks.md` |
+
+Start at the first step you don't have yet. With a finished spec, that is the Task Planner.
+For infrastructure, use the Infrastructure Architect, Infrastructure Designer and Task Planner.
+
+### 2. Build
+
+Give the Conductor a task from the plan, or let it suggest the next one. In Claude Code, either:
+
+- run `claude --agent Conductor`, then say "implement the next task". The whole session is the
+  Conductor, so you answer its questions directly; or
+- in any session, say "Use the Conductor agent to implement the next task", or type `@` and pick it.
+
+In Copilot, choose the Conductor from the list of agents.
+
+The Conductor creates the branch and calls the other agents itself: tests, code, refactoring, audit
+and security review, documentation and verification, then a pull request. The workflow engine
+decides when each phase is finished. The Conductor stops to ask you when a gate pauses or a
+decision is yours.
+
+### Learn more
+
+- [claude-agents/README.md](./claude-agents/README.md): every agent, and how they hand over work
+- [workflow/README.md](./workflow/README.md): the phases, and how to change them
+- [tools/workflow/README.md](./tools/workflow/README.md): the engine's commands
 
 ## Project Structure
 
