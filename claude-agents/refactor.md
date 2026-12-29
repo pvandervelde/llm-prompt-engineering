@@ -155,7 +155,7 @@ Markdown report to Conductor with sections: Scope (files in diff + cross-scope f
 
 ## Workflow Integration
 
-Invoked by Conductor after Coder (GREEN) clears. DRY enforcement within diff and across codebase using ast-grep, all duplication resolved in place, catalog updated. Return passing code that is structurally cleaner with new catalog entries.
+Invoked by Conductor after Coder (GREEN) clears. DRY enforcement within diff and across codebase using `{toolchain.structural_search}`, all duplication resolved in place, catalog updated. Return passing code that is structurally cleaner with new catalog entries.
 
 **BLOCKED escalation:** If extracting requires moving files across crate boundaries or redesigning a public API, stop immediately. Report BLOCKED with precise description. Conductor surfaces to user for a dedicated architectural task.
 

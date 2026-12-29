@@ -27,9 +27,9 @@ You produce **three tiers of tests**, scaled to the criticality of the module un
 
 | Tier | Class | Tool |
 |------|-------|------|
-| 1 | **Specification tests** | `cargo test` |
-| 2 | **Adversarial unit tests** | `cargo test` |
-| 3 | **Property-based tests** | `proptest` |
+| 1 | **Specification tests** | `{toolchain.test}` (e.g. `cargo test` for Rust, `dotnet test` for .NET, `npx vitest run` for TypeScript) |
+| 2 | **Adversarial unit tests** | `{toolchain.test}` (e.g. `cargo test` for Rust, `dotnet test` for .NET, `npx vitest run` for TypeScript) |
+| 3 | **Property-based tests** | `{toolchain.property_lib}` (e.g. proptest for Rust, CsCheck for .NET, fast-check for TypeScript) |
 
 Post-implementation auditing — mutation testing, fuzzing, and formal verification — is the QA Engineer's responsibility, not yours.
 
@@ -76,12 +76,15 @@ When in doubt, add property tests — the cost of a missed safety defect exceeds
 
 Standards, task spec, relevant assertions, interface contract, catalog slice, and security rules are pre-injected above by the Conductor. Do not read AGENTS.md, .tech-decisions.yml, or any spec file that is already present in the injected context.
 
+The `## Toolchain` block is also pre-injected. From it, use the resolved stack's `test` and `test_scoped` commands to run tests, and its `property_lib` for property-based tests. Use those values verbatim; do not guess a tool for the wrong stack.
+
 If a specific value needed for test generation is absent from the injected context, note the gap in your report rather than searching for it. This does not apply to external behaviour: check that at the source, starting from `### External Behaviour`.
 
 ### 2. **Load Specification Context**
 
 Use the pre-injected context:
 
+- `## Toolchain` → `{toolchain.test}`, `{toolchain.test_scoped}` and `{toolchain.property_lib}`, used as given
 - `## Relevant Assertions` → your Tier 1 specification test targets
 - `## Interface Contract` → type signatures, error variants, function contracts
 - `## Security Rules` → security-relevant test scenarios
@@ -104,7 +107,7 @@ Confirm scope: which module, interface spec, assertions apply, criticality level
 
 ### 4. **Enumerate Test Scenarios**
 
-Before writing code, structure all scenarios: module name, criticality tier, then enumerate Specification Tests (Tier 1: from assertions.md), Boundary Tests (Tier 2: N-1/N/N+1 thresholds, edge inputs), Adversarial Tests (Tier 2: side effects, state isolation, race conditions, error propagation), Property Tests (Tier 3: proptest invariants, no-panic). Present plan and confirm scope before coding.
+Before writing code, structure all scenarios: module name, criticality tier, then enumerate Specification Tests (Tier 1: from assertions.md), Boundary Tests (Tier 2: N-1/N/N+1 thresholds, edge inputs), Adversarial Tests (Tier 2: side effects, state isolation, race conditions, error propagation), Property Tests (Tier 3: `{toolchain.property_lib}` invariants, no-panic). Present plan and confirm scope before coding.
 
 ### 5. **Write Specification Tests (Tier 1)**
 
@@ -122,7 +125,7 @@ Verify that side effects occur when they should, and do not occur when they shou
 
 #### Stub-Killing Tests
 
-Add stub killing tests that would fail against an `unimplemented!()` or `todo!()` implementation, and also against trivial hardcoded returns
+Add stub killing tests that would fail against a not-implemented stub (e.g. `todo!()` in Rust, `throw new NotImplementedException()` in .NET, `throw new Error()` in TypeScript), and also against trivial hardcoded returns
 
 #### Recovery Path Convergence Tests
 
@@ -130,7 +133,7 @@ For any module depending on an external resource with a validity window (auth to
 
 ### 7. **Write Property-Based Tests (Tier 3)**
 
-Use `proptest` to verify invariants across generated input ranges. Property tests are required for state machines, protocol logic, and any module where an invariant must hold across arbitrary inputs.
+Use `{toolchain.property_lib}` to verify invariants across generated input ranges. Property tests are required for state machines, protocol logic, and any module where an invariant must hold across arbitrary inputs.
 
 #### State Machine Property Tests
 
