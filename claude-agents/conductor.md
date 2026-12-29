@@ -71,14 +71,18 @@ you are resuming, not starting) — never re-extract on every loop iteration.
 
 Read `AGENTS.md` and `.tech-decisions.yml` once. Write a compact bulleted `## Standards`
 section (~300 chars): language/edition, targets, coverage minimums, mutation score minimums
-by module class for the resolved toolchain's engine, max function length/complexity, commit
+by module class for each resolved toolchain's engine, max function length/complexity, commit
 message format, secret management rules, forbidden operations. Do not copy either file
 verbatim.
 
-Resolve the toolchain: walk `toolchains.detect` in `.tech-decisions.yml`, first matching
-`if_exists` glob wins; else `toolchains.default`. If the resolved toolchain has no matching
-block, stop and ask the user. Write the resolved stack's commands and that engine's
-`mutation_targets` as `## Toolchain`.
+Resolve the toolchain: run `workflow toolchain --task <id>`; do not work it out yourself.
+If it returns `"reason":"no-paths"`, run it again with a `--path` for each source file or
+folder the task's Context block, interface spec and stubs name. If a toolchain is empty or
+has no block under `toolchains` in `.tech-decisions.yml`, stop and ask the user. Write its
+commands and that engine's `mutation_targets` as `## Toolchain`. When it returns more than
+one toolchain, write a `### <name>` block for each, with its `paths`, and start the section
+with: "Use each stack's commands for the files under its paths." For `typescript` in a
+folder other than `.`, add: "Run these commands from `<directory>`."
 
 Write the rest under `## Context`, as subsections — the engine leaves this section's shape
 to you since it differs by pipeline:

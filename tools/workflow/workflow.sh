@@ -744,6 +744,69 @@ cmd_classify() {
   printf '{"domain":"%s","paths":%s}\n' "$verdict" "$paths_json"
 }
 
+# The inline `paths:` list of one task record in .llm/tasks.md, one per line.
+task_paths() {
+  local file="$1" task="$2" raw
+  raw=$(awk -v target="$task" '
+    { sub(/\r$/, "") }
+    /^```yaml$/ { inb = 1; id = ""; paths = ""; next }
+    /^```$/ { if (inb && id == target) { print paths; exit }; inb = 0; next }
+    inb && /^id: */ { v = $0; sub(/^id: */, "", v); gsub(/^"|"$/, "", v); id = v }
+    inb && /^paths: */ { paths = $0; sub(/^paths: */, "", paths) }
+  ' "$file")
+  split_list "$raw"
+}
+
+# Which toolchain each part of a task needs.
+cmd_toolchain() {
+  local task="" paths=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --task) task="$2"; shift 2 ;;
+      --path) paths+=("$2"); shift 2 ;;
+      *) die "toolchain: unknown argument $1" ;;
+    esac
+  done
+
+  local root file p
+  root="$(repo_root)"
+  file="$root/.tech-decisions.yml"
+  if [ -n "$task" ] && [ -f "$root/.llm/tasks.md" ]; then
+    while IFS= read -r p; do
+      [ -z "$p" ] || paths+=("$p")
+    done < <(task_paths "$root/.llm/tasks.md" "$task")
+  fi
+
+  local names=() dirs=() members=() reason="" name dir i found
+  if [ "${#paths[@]}" -eq 0 ]; then
+    reason=',"reason":"no-paths"'
+    names=("$(resolve_toolchain "$root" "$file")"); dirs=('"."'); members=("")
+  fi
+  for p in ${paths[@]+"${paths[@]}"}; do
+    p="${p#./}"
+    IFS=$'\t' read -r name dir < <(path_toolchain "$root" "$file" "$p")
+    # A path that resolves to nothing has an empty first field, which read skips.
+    [ -n "$dir" ] || { dir="$name"; name=""; }
+    found=-1
+    for i in ${names[@]+"${!names[@]}"}; do
+      [ "${names[$i]}" != "$name" ] || found=$i
+    done
+    if [ "$found" -lt 0 ]; then
+      found=${#names[@]}
+      names+=("$name"); dirs+=(""); members+=("")
+    fi
+    dir="\"$(json_escape "$dir")\""
+    case ",${dirs[$found]}," in *",$dir,"*) ;; *) dirs[found]+="${dirs[$found]:+,}$dir" ;; esac
+    members[found]+="${members[$found]:+,}\"$(json_escape "$p")\""
+  done
+
+  local out=""
+  for i in "${!names[@]}"; do
+    out+="${out:+,}{\"toolchain\":\"$(json_escape "${names[$i]}")\",\"directories\":[${dirs[$i]}],\"paths\":[${members[$i]}]}"
+  done
+  printf '{"toolchains":[%s]%s}\n' "$out" "$reason"
+}
+
 # Extracts fenced ```yaml blocks from docs/spec/assertions.md, filters by
 # module (exact match) and, for security-sensitive agents, by the
 # "security" tag, and prints one JSON object per matching assertion
@@ -944,7 +1007,7 @@ cmd_tasks_next() {
 
 main() {
   local cmd="${1:-}"
-  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|doctor|complete|classify|context|tasks|tier> [options]"
+  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|doctor|complete|classify|toolchain|context|tasks|tier> [options]"
   shift
   case "$cmd" in
     init) cmd_init "$@" ;;
@@ -955,6 +1018,7 @@ main() {
     doctor) cmd_doctor "$@" ;;
     complete) cmd_complete "$@" ;;
     classify) cmd_classify "$@" ;;
+    toolchain) cmd_toolchain "$@" ;;
     tasks) cmd_tasks "$@" ;;
     context) cmd_context "$@" ;;
     tier) cmd_tier "$@" ;;

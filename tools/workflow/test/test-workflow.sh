@@ -603,6 +603,84 @@ mkdir -p "$SCR20/deep/er"; : > "$SCR20/deep/er/x.nomatch"
 out=$(wf "$SCR20" check)
 assert_eq "99 toolchain detection finds a match in a subfolder" "other" "$(json_field "$out" toolchain)"
 
+SCRM="$(mktemp -d)"; new_scratch "$SCRM"
+cat > "$SCRM/.tech-decisions.yml" <<'TD'
+toolchains:
+  default: fallback
+  detect:
+    - if_exists: "*.csproj|*.sln"
+      toolchain: dotnet
+    - if_exists: "package.json"
+      toolchain: typescript
+TD
+mkdir -p "$SCRM/src/Api" "$SCRM/web/[id]" "$SCRM/.llm"
+: > "$SCRM/App.sln"; : > "$SCRM/src/Api/Api.csproj"; : > "$SCRM/web/package.json"; : > "$SCRM/web/[id]/package.json"
+cat > "$SCRM/.llm/tasks.md" <<'TASKS'
+```yaml
+id: "1.0"
+paths: ["web/src/new.ts", "src/Api/"]
+```
+```yaml
+id: "2.0"
+```
+TASKS
+out=$(wf "$SCRM" toolchain --path web/src/new.ts)
+assert_eq "M1 the nearest manifest wins over the root's" \
+  '{"toolchains":[{"toolchain":"typescript","directories":["web"],"paths":["web/src/new.ts"]}]}' "$out"
+out=$(wf "$SCRM" toolchain --task 1.0)
+assert_eq "M2 a task across two stacks gets both" \
+  '{"toolchains":[{"toolchain":"typescript","directories":["web"],"paths":["web/src/new.ts"]},{"toolchain":"dotnet","directories":["src/Api"],"paths":["src/Api/"]}]}' "$out"
+out=$(wf "$SCRM" toolchain --task 2.0)
+assert_eq "M3 a task without paths gets the repository's toolchain and says so" \
+  '{"toolchains":[{"toolchain":"dotnet","directories":["."],"paths":[]}],"reason":"no-paths"}' "$out"
+out=$(wf "$SCRM" toolchain --path 'web/[id]/a.ts')
+assert_contains "M4 a folder name is not read as a pattern" "$out" '"directories":["web/[id]"]'
+out=$(wf "$SCRM" toolchain --path docs/readme.md)
+assert_contains "M5 a path with no manifest above it but the root's" "$out" '"toolchain":"dotnet","directories":["."]'
+rm "$SCRM/App.sln"
+out=$(wf "$SCRM" toolchain --path docs/readme.md)
+assert_contains "M6 without a root manifest the repository's toolchain is used" "$out" '"toolchain":"dotnet","directories":["."]'
+rm -rf "$SCRM"
+
+# Each command succeeds only in the folder that holds its file.
+SCRS="$(mktemp -d)"; new_scratch "$SCRS"
+stacks_config() {
+  cat > "$SCRS/.tech-decisions.yml" <<TD
+toolchains:
+  default: null
+  ignore: [${1:-}]
+  detect:
+    - if_exists: "*.csproj|*.sln"
+      toolchain: dotnet
+    - if_exists: "package.json"
+      toolchain: typescript
+  dotnet:
+    build: "git hash-object root.txt"
+    test: "git --version"
+  typescript:
+    build: "git hash-object web.txt"
+checks:
+  fast: [build]
+  full: [build, test]
+TD
+}
+stacks_config
+mkdir -p "$SCRS/src/Api" "$SCRS/web"
+: > "$SCRS/App.sln"; : > "$SCRS/root.txt"; : > "$SCRS/src/Api/Api.csproj"; : > "$SCRS/web/package.json"; : > "$SCRS/web/web.txt"
+out=$(wf "$SCRS" check --fast)
+assert_eq "S1 check runs every stack, in its own folder, and a nested project once" "PASS dotnet,typescript 2" \
+  "$(json_field "$out" result) $(printf '%s' "$out" | sed -E 's/.*"toolchain":"([^"]*)".*/\1/') $(json_field "$out" steps)"
+rm "$SCRS/web/web.txt"
+out=$(wf "$SCRS" check --fast)
+assert_contains "S2 a failure names the stack" "$out" '"failed":["build-typescript-web"]'
+out=$(wf "$SCRS" doctor)
+assert_contains "S3 doctor wants every stack's commands" "$out" '"failed":["checks"'
+stacks_config '"web/**"'
+out=$(wf "$SCRS" check)
+assert_eq "S4 an ignored manifest is no stack" "PASS dotnet 2" \
+  "$(json_field "$out" result) $(json_field "$out" toolchain) $(json_field "$out" steps)"
+rm -rf "$SCRS"
+
 SCR21="$(mktemp -d)"; new_scratch "$SCR21"
 at_run "$SCR21" s1
 out=$(wf "$SCR21" gate --phase RUN --verdict PASS); code=$?

@@ -41,11 +41,17 @@ frozen_phase() { case "$(field 'Current Phase')" in GREEN) echo GREEN ;; REFACTO
 COMMON_TESTS='(^|/)tests?/|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|_test\.go$|(^|/)test_[^/]*\.py$'
 TEST_GLOBS=""
 load_test_globs() {
-  local toolchain raw
-  toolchain="$(resolve_toolchain "$ROOT" "$TECH")"
-  [ -n "$toolchain" ] || return 0
-  raw="$(tech_raw "$TECH" toolchains test_paths "$toolchain")" || return 0
-  TEST_GLOBS="$(split_list "$raw")"
+  local toolchain dir raw glob prefix
+  TEST_GLOBS=""
+  while IFS=$'\t' read -r toolchain dir; do
+    [ -n "$toolchain" ] || continue
+    raw="$(tech_raw "$TECH" toolchains test_paths "$toolchain")" || continue
+    # test_paths are relative to the stack's folder.
+    prefix=""; [ "$dir" = "." ] || prefix="$(glob_escape "$dir")/"
+    while IFS= read -r glob; do
+      [ -z "$glob" ] || TEST_GLOBS+="$prefix$glob"$'\n'
+    done < <(split_list "$raw")
+  done < <(repo_stacks "$ROOT" "$TECH")
 }
 
 # is_test <path from the root>: a usual test location, or one in test_paths.
@@ -69,7 +75,7 @@ is_test() {
 # here; `workflow doctor` and CI report that, instead of every commit failing.
 run_check() {
   local args=(check)
-  if [ -z "$(resolve_toolchain "$ROOT" "$TECH")" ]; then
+  if [ -z "$(repo_stacks "$ROOT" "$TECH")" ]; then
     echo "workflow: no toolchain set in $TECH, so no checks were run" >&2
     return 0
   fi
