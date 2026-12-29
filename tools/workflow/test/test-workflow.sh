@@ -761,10 +761,11 @@ assert_eq "140 a control planned for an open task passes RUN" "0 ADVANCE" "$code
 echo
 echo "Tier 12 - doctor"
 
-SCR30="$(mktemp -d)"; new_scratch "$SCR30"
-doctor() { DOC_ERR=$(cd "$SCR30" && bash tools/workflow/workflow.sh doctor "$@" 2>&1 >"$SCR30/.llm/doctor.out"); DOC_CODE=$?; DOC_OUT=$(cat "$SCR30/.llm/doctor.out"); }
-ci_file() { mkdir -p "$SCR30/.github/workflows"; printf '%b' "$1" > "$SCR30/.github/workflows/ci.yml"; }
-write_lock() { { echo "# comment"; echo "framework abc"; (cd "$SCR30" && for f in tools/workflow/workflow.sh workflow/pipelines.yml; do echo "$(git hash-object "$f") $f"; done); } > "$SCR30/tools/workflow/framework.lock"; }
+SCR30="$(mktemp -d)"; new_scratch "$SCR30"; DOC_DIR="$SCR30"
+doctor() { DOC_ERR=$(cd "$DOC_DIR" && bash tools/workflow/workflow.sh doctor "$@" 2>&1 >"$DOC_DIR/.llm/doctor.out"); DOC_CODE=$?; DOC_OUT=$(cat "$DOC_DIR/.llm/doctor.out"); }
+wf_file() { mkdir -p "$DOC_DIR/.github/workflows"; printf '%b' "$2" > "$DOC_DIR/.github/workflows/$1"; }
+ci_file() { wf_file ci.yml "$1"; }
+write_lock() { { echo "# comment"; echo "framework abc"; (cd "$DOC_DIR" && for f in tools/workflow/workflow.sh workflow/pipelines.yml; do echo "$(git hash-object "$f") $f"; done); } > "$DOC_DIR/tools/workflow/framework.lock"; }
 doctor
 assert_eq "141 no CI configuration fails, no lock file only warns" '1 {"result":"FAIL","failed":["ci"],"warnings":["files"]}' "$DOC_CODE $DOC_OUT"
 write_lock
@@ -799,15 +800,72 @@ cat > "$FAKE_BIN/gh" <<'GH'
 #!/bin/sh
 case "$*" in
   "repo view"*) echo "o/r main" ;;
-  *rules/branches*) [ "$FAKE_GH" != unreadable ] || exit 1; [ "$FAKE_GH" != required ] || echo "build" ;;
+  *rules/branches*) [ "$FAKE_GH" != unreadable ] || exit 1; [ "$FAKE_GH" != required ] || echo "build"; [ "$FAKE_GH" != result ] || echo "CI result" ;;
   *) echo "" ;;
 esac
 GH
 chmod +x "$FAKE_BIN/gh"
-gh_case() { DOC_ERR=$(cd "$SCR30" && PATH="$FAKE_BIN:$PATH" FAKE_GH="$1" bash tools/workflow/workflow.sh doctor --remote 2>&1 >/dev/null); }
+gh_case() { DOC_ERR=$(cd "$DOC_DIR" && PATH="$FAKE_BIN:$PATH" FAKE_GH="$1" bash tools/workflow/workflow.sh doctor --remote 2>&1 >/dev/null); }
 gh_case required; assert_contains "149 --remote names the required checks" "$DOC_ERR" "OK    merge: merging into main requires: build."
 gh_case none; assert_contains "150 no required check fails" "$DOC_ERR" "FAIL  merge: no check is required"
 gh_case unreadable; assert_contains "151 unreadable rules only warn" "$DOC_ERR" "WARN  merge: could not read which checks"
+
+# A repository that names the workflow and the job reporting CI, instead of a
+# job that calls `workflow check` (issue #85). None of these pr.yml files
+# mentions `workflow check`: not having to is the point.
+SCR32="$(mktemp -d)"; new_scratch "$SCR32"; DOC_DIR="$SCR32"; write_lock
+# $1 replaces the result job's `if:` line, $2 its `needs:` line, $3 adds a line
+# to the lint job. The defaults live in variables because a `${{ }}` expression
+# cannot be written inside a `${1:-...}` default.
+PR_IF='    if: ${{ always() }}\n'
+PR_NEEDS='    needs: [lint, test]\n'
+pr_yml() {
+  wf_file pr.yml "name: PR\njobs:\n  lint:\n    runs-on: ubuntu-latest\n${3-}    steps:\n      - run: make lint\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n  ci-result:\n    name: CI result\n${1:-$PR_IF}${2:-$PR_NEEDS}    steps:\n      - if: contains(needs.*.result, 'failure')\n        run: exit 1\n"
+}
+# Appends the ci: block; no arguments leaves it out. good_config rewrites the
+# file first, so each case starts from the same settings.
+name_ci() {
+  good_config "$SCR32"
+  [ $# -gt 0 ] || return 0
+  printf 'ci:\n  workflow: "%s"\n  result_job: %s\n' "${1:-.github/workflows/pr.yml}" "${2-ci-result}" >> "$SCR32/.tech-decisions.yml"
+}
+pr_yml; name_ci ""
+doctor
+assert_eq "152 a named result job is OK with no workflow check anywhere in CI" '0 {"result":"OK","failed":[],"warnings":[]}' "$DOC_CODE $DOC_OUT"
+assert_contains "153 the OK names the job and says what doctor cannot see" "$DOC_ERR" \
+  "OK    ci: CI result comes from ci-result in pr.yml; make sure its jobs cover checks.full"
+name_ci ".github/workflows/absent.yml"
+doctor
+assert_contains "154 a workflow that does not exist fails" "$DOC_ERR" "ci.workflow names .github/workflows/absent.yml, which does not exist"
+name_ci "" gate
+doctor
+assert_contains "155 a result job not in the workflow fails, and names the jobs there" "$DOC_ERR" \
+  "pr.yml has no job gate; it has: lint, test, ci-result"
+name_ci ""
+pr_yml "    if: \${{ github.event_name == 'push' }}\n"
+doctor
+assert_contains "156 a result job without if: always() fails" "$DOC_ERR" "ci-result in .github/workflows/pr.yml has no 'if: always()'"
+pr_yml "" "    needs:\n      - test\n"
+doctor
+assert_contains "157 a needs that leaves a job out fails, and names it" "$DOC_ERR" "does not need: lint;"
+pr_yml "" "" "    continue-on-error: true\n"
+doctor
+assert_eq "158 continue-on-error in the named workflow warns" '0 {"result":"WARN","failed":[],"warnings":["ci"]}' "$DOC_CODE $DOC_OUT"
+pr_yml
+name_ci "" null
+doctor
+assert_contains "159 only one of the two settings fails" "$DOC_ERR" "set both ci.workflow and ci.result_job"
+name_ci
+doctor
+assert_contains "160 without the settings doctor still looks for workflow check" "$DOC_ERR" "FAIL  ci: CI does not run the workflow's checks"
+name_ci ""
+gh_case result
+assert_contains "161 --remote accepts the result job under its display name" "$DOC_ERR" \
+  "OK    merge: merging into main requires: CI result, which includes the result job ci-result"
+gh_case required
+assert_contains "162 --remote fails when the result job is not required" "$DOC_ERR" \
+  "FAIL  merge: merging into main requires: build, but not the result job ci-result"
+DOC_DIR="$SCR30"
 
 echo
 echo "Tier 13 - large pipeline files"
@@ -817,7 +875,7 @@ awk '/^  infrastructure:/ { for (i = 0; i < 4000; i++) print "    # padding padd
   "$PIPELINES_YML" > "$SCR31/workflow/pipelines.yml"
 wf "$SCR31" init --task big --pipeline software >/dev/null
 out=$(wf "$SCR31" gate --phase SPEC_REVIEW_GATE --verdict CLEAR)
-assert_eq "152 a pipeline longer than a pipe buffer still works" "RED" "$(json_field "$out" nextPhase)"
+assert_eq "163 a pipeline longer than a pipe buffer still works" "RED" "$(json_field "$out" nextPhase)"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

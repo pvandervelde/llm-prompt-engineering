@@ -830,10 +830,11 @@ Write-Host "Tier 12 - doctor"
 
 $scr30 = Join-Path $env:TEMP "wf-ps-t30-$(Get-Random)"
 New-Scratch $scr30
+$script:DocDir = $scr30
 # Runs doctor in its own process, so its notes on stderr can be captured.
 function Get-Doctor([string[]]$Options = @()) {
     $shell = (Get-Process -Id $PID).Path
-    Push-Location $scr30
+    Push-Location $script:DocDir
     try {
         $all = @(& $shell -NoProfile -File "tools/workflow/workflow.ps1" doctor @Options 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
@@ -841,14 +842,15 @@ function Get-Doctor([string[]]$Options = @()) {
     $json = @($all | Where-Object { $_.StartsWith("{") }) -join ""
     return [PSCustomObject]@{ Line = "$code $json"; Notes = $all -join "`n" }
 }
-function Set-Ci([string[]]$Lines) {
-    New-Item -ItemType Directory -Path "$scr30/.github/workflows" -Force | Out-Null
-    $Lines | Set-Content "$scr30/.github/workflows/ci.yml"
+function Set-WfFile([string]$Name, [string[]]$Lines) {
+    New-Item -ItemType Directory -Path "$script:DocDir/.github/workflows" -Force | Out-Null
+    $Lines | Set-Content "$script:DocDir/.github/workflows/$Name"
 }
+function Set-Ci([string[]]$Lines) { Set-WfFile "ci.yml" $Lines }
 function Write-TestLock {
     $lines = @("# comment", "framework abc")
-    foreach ($f in @("tools/workflow/workflow.ps1", "workflow/pipelines.yml")) { $lines += "$(git -C $scr30 hash-object $f) $f" }
-    $lines | Set-Content "$scr30/tools/workflow/framework.lock"
+    foreach ($f in @("tools/workflow/workflow.ps1", "workflow/pipelines.yml")) { $lines += "$(git -C $script:DocDir hash-object $f) $f" }
+    $lines | Set-Content "$script:DocDir/tools/workflow/framework.lock"
 }
 $callsCheck = "  - run: bash tools/workflow/workflow.sh check"
 $r = Get-Doctor
@@ -889,7 +891,9 @@ $line = "$args"
 if ($line.StartsWith("repo view")) { '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}'; exit 0 }
 if ($line.Contains("rules/branches")) {
     if ($env:FAKE_GH -eq "unreadable") { exit 1 }
-    if ($env:FAKE_GH -eq "required") { '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]' } else { '[]' }
+    if ($env:FAKE_GH -eq "required") { '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]' }
+    elseif ($env:FAKE_GH -eq "result") { '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"CI result"}]}}]' }
+    else { '[]' }
     exit 0
 }
 '{"name":"main","protection":{"enabled":false}}'
@@ -906,6 +910,57 @@ try {
     Assert-Contains "151 unreadable rules only warn" (Get-Doctor "--remote").Notes "WARN  merge: could not read which checks"
 } finally { $env:PATH = $oldPath; $env:FAKE_GH = $null }
 
+# A repository that names the workflow and the job reporting CI, instead of a
+# job that calls `workflow check` (issue #85). None of these pr.yml files
+# mentions `workflow check`: not having to is the point.
+$scr32 = Join-Path $env:TEMP "wf-ps-t32-$(Get-Random)"
+New-Scratch $scr32
+$script:DocDir = $scr32
+Write-TestLock
+# $If replaces the result job's `if:` line, $Needs its `needs:` line, $Extra
+# adds a line to the lint job.
+function Set-PrYml([string]$If = '    if: ${{ always() }}', [string[]]$Needs = @("    needs: [lint, test]"), [string[]]$Extra = @()) {
+    Set-WfFile "pr.yml" (@("name: PR", "jobs:", "  lint:", "    runs-on: ubuntu-latest") + $Extra +
+        @("    steps:", "      - run: make lint", "  test:", "    runs-on: ubuntu-latest", "    steps:",
+          "      - run: make test", "  ci-result:", "    name: CI result", $If) + $Needs +
+        @("    steps:", "      - if: contains(needs.*.result, 'failure')", "        run: exit 1"))
+}
+# Rewrites the settings and appends the ci: block; -None leaves it out.
+function Set-NamedCi([string]$Workflow = ".github/workflows/pr.yml", [string]$Job = "ci-result", [switch]$None) {
+    Set-GoodConfig $scr32
+    if ($None) { return }
+    @("ci:", "  workflow: `"$Workflow`"", "  result_job: $Job") | Add-Content "$scr32/.tech-decisions.yml"
+}
+Set-PrYml; Set-NamedCi
+$r = Get-Doctor
+Assert-Eq "152 a named result job is OK with no workflow check anywhere in CI" '0 {"result":"OK","failed":[],"warnings":[]}' $r.Line
+Assert-Contains "153 the OK names the job and says what doctor cannot see" $r.Notes "OK    ci: CI result comes from ci-result in pr.yml; make sure its jobs cover checks.full"
+Set-NamedCi -Workflow ".github/workflows/absent.yml"
+Assert-Contains "154 a workflow that does not exist fails" (Get-Doctor).Notes "ci.workflow names .github/workflows/absent.yml, which does not exist"
+Set-NamedCi -Job "gate"
+Assert-Contains "155 a result job not in the workflow fails, and names the jobs there" (Get-Doctor).Notes "pr.yml has no job gate; it has: lint, test, ci-result"
+Set-NamedCi
+Set-PrYml -If "    if: `${{ github.event_name == 'push' }}"
+Assert-Contains "156 a result job without if: always() fails" (Get-Doctor).Notes "ci-result in .github/workflows/pr.yml has no 'if: always()'"
+Set-PrYml -Needs @("    needs:", "      - test")
+Assert-Contains "157 a needs that leaves a job out fails, and names it" (Get-Doctor).Notes "does not need: lint;"
+Set-PrYml -Extra @("    continue-on-error: true")
+Assert-Eq "158 continue-on-error in the named workflow warns" '0 {"result":"WARN","failed":[],"warnings":["ci"]}' (Get-Doctor).Line
+Set-PrYml
+Set-NamedCi -Job "null"
+Assert-Contains "159 only one of the two settings fails" (Get-Doctor).Notes "set both ci.workflow and ci.result_job"
+Set-NamedCi -None
+Assert-Contains "160 without the settings doctor still looks for workflow check" (Get-Doctor).Notes "FAIL  ci: CI does not run the workflow's checks"
+Set-NamedCi
+$env:PATH = $fakeBin + [System.IO.Path]::PathSeparator + $oldPath
+try {
+    $env:FAKE_GH = "result"
+    Assert-Contains "161 --remote accepts the result job under its display name" (Get-Doctor "--remote").Notes "OK    merge: merging into main requires: CI result, which includes the result job ci-result"
+    $env:FAKE_GH = "required"
+    Assert-Contains "162 --remote fails when the result job is not required" (Get-Doctor "--remote").Notes "FAIL  merge: merging into main requires: build, but not the result job ci-result"
+} finally { $env:PATH = $oldPath; $env:FAKE_GH = $null }
+$script:DocDir = $scr30
+
 Write-Host ""
 Write-Host "Tier 13 - large pipeline files"
 $scr31 = Join-Path $env:TEMP "wf-ps-t31-$(Get-Random)"
@@ -915,7 +970,7 @@ $big = (Get-Content "$scr31/workflow/pipelines.yml" -Raw) -replace "(?m)^  infra
 $big | Set-Content "$scr31/workflow/pipelines.yml"
 Invoke-Wf $scr31 @("init", "--task", "big", "--pipeline", "software") | Out-Null
 $r = Invoke-Wf $scr31 @("gate", "--phase", "SPEC_REVIEW_GATE", "--verdict", "CLEAR")
-Assert-Eq "152 a pipeline longer than a pipe buffer still works" "RED" (Get-JsonField $r.Output "nextPhase")
+Assert-Eq "163 a pipeline longer than a pipe buffer still works" "RED" (Get-JsonField $r.Output "nextPhase")
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

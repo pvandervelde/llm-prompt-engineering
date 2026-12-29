@@ -76,9 +76,10 @@ doctor_run() {
   fi
 }
 
-# CI should call `workflow check`, so that a local pass and a CI pass mean the
-# same thing. Only looks at the CI files themselves, not at scripts they call.
-doctor_ci() {
+# Without ci.workflow and ci.result_job: CI should call `workflow check`, so
+# that a local pass and a CI pass mean the same thing. Only looks at the CI
+# files themselves, not at scripts they call.
+doctor_ci_search() {
   local root="$1" path hits count=0 full=0 calls=0
   while IFS= read -r path; do
     [ -f "$root/$path" ] || continue
@@ -104,6 +105,158 @@ doctor_ci() {
   fi
 }
 
+# ---- named CI workflow -----------------------------------------------------
+#
+# When .tech-decisions.yml sets ci.workflow and ci.result_job, doctor reads
+# that one workflow instead of searching every CI file for `workflow check`.
+#
+# These three functions are NOT a general YAML parser. They understand the one
+# shape GitHub Actions allows for `jobs:`: a top-level `jobs:` key holding a
+# map of job ids, each holding a map of properties. Doctor.ps1 hands the same
+# file to powershell-yaml; both agree on that subset. Readers that stop early
+# (`grep -q`) take their input from a here-string, never from a pipe -- see
+# the note at the top of pipeline.sh.
+
+# The job ids of workflow file $1, one per line.
+ci_job_ids() {
+  awk '
+    { sub(/\r$/, "") }
+    /^[^ #]/ { inj = (index($0, "jobs:") == 1); next }
+    !inj || $0 ~ /^[[:space:]]*(#|$)/ { next }
+    {
+      match($0, /^ +/); ind = RLENGTH
+      if (depth == 0) depth = ind
+      if (ind != depth) next
+      id = substr($0, depth + 1); sub(/:.*$/, "", id)
+      if (id ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) print id
+    }
+  ' "$1"
+}
+
+# The property lines of job $2 in workflow file $1, as written.
+ci_job_block() {
+  awk -v job="$2" '
+    { sub(/\r$/, "") }
+    /^[^ #]/ { inj = (index($0, "jobs:") == 1); found = 0; next }
+    !inj || $0 ~ /^[[:space:]]*(#|$)/ { next }
+    {
+      match($0, /^ +/); ind = RLENGTH
+      if (depth == 0) depth = ind
+      if (ind == depth) {
+        id = substr($0, depth + 1); sub(/:.*$/, "", id)
+        found = (id == job)
+      } else if (found) print
+    }
+  ' "$1"
+}
+
+# Raw value of the job-level key $2 in the block $1: the text after `<key>:`
+# plus any lines indented deeper than it, so folded scalars and block lists
+# come through whole. Keys of a step, which are indented deeper, never match.
+ci_job_field() {
+  awk -v key="$2" '
+    { sub(/\r$/, ""); match($0, /^ +/); ind[NR] = RLENGTH; line[NR] = $0 }
+    END {
+      base = -1
+      for (i = 1; i <= NR; i++) if (base < 0 || ind[i] < base) base = ind[i]
+      for (i = 1; i <= NR; i++) {
+        if (collecting) {
+          if (ind[i] > base) { print substr(line[i], base + 1); continue }
+          break
+        }
+        if (ind[i] != base) continue
+        t = substr(line[i], base + 1)
+        if (index(t, key ":") == 1) {
+          v = substr(t, length(key) + 2); sub(/^[ \t]+/, "", v)
+          print v; collecting = 1
+        }
+      }
+    }
+  ' <<< "$1"
+}
+
+# The job ids in a `needs:` field, one per line. Accepts `needs: a`,
+# `needs: [a, b]` and a block list of `- a` lines.
+ci_job_needs() {
+  local item
+  while IFS= read -r item; do
+    item=$(printf '%s' "$item" | sed -E 's/^[[:space:]]*-[[:space:]]*//')
+    [ -n "$item" ] || continue
+    split_list "$item"
+  done <<< "$(ci_job_field "$1" needs)"
+  return 0
+}
+
+# "a, b" from one id per line.
+ci_join() {
+  local out="" name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    out+="${out:+, }$name"
+  done
+  printf '%s' "$out"
+}
+
+# The check names a result job can appear under: its id, and its `name:` when
+# it sets one. A matrix job's name is not resolved -- a result job has no matrix.
+ci_result_contexts() {
+  local root="$1" job="$2" wf="$3" name
+  printf '%s\n' "$job"
+  [ -n "$wf" ] && [ -f "$root/$wf" ] || return 0
+  name=$(ci_job_field "$(ci_job_block "$root/$wf" "$job")" name | sed -n 1p)
+  name=$(yaml_scalar "$name")
+  [ -z "$name" ] || [ "$name" = "$job" ] || printf '%s\n' "$name"
+}
+
+# The repository says which workflow decides CI and which job reports it, so
+# doctor checks that job is wired up instead of grepping for `workflow check`.
+# It cannot tell whether the jobs it needs cover checks.full; the OK says so.
+doctor_ci_named() {
+  local wf="$2" job="$3" path="$1/$2" ids block cond needs hits id missing="" bad=0
+  if [ -z "$wf" ] || [ -z "$job" ]; then
+    doctor_report FAIL ci "set both ci.workflow and ci.result_job in .tech-decisions.yml, or neither"
+    return 0
+  fi
+  if [ ! -f "$path" ]; then
+    doctor_report FAIL ci "ci.workflow names $wf, which does not exist"
+    return 0
+  fi
+  ids=$(ci_job_ids "$path")
+  if ! grep -qxF "$job" <<< "$ids"; then
+    doctor_report FAIL ci "$wf has no job $job; it has: $(ci_join <<< "$ids")"
+    return 0
+  fi
+  block=$(ci_job_block "$path" "$job")
+  cond=$(ci_job_field "$block" if)
+  if ! grep -qE 'always\(\)|![[:space:]]*cancelled\(\)' <<< "$cond"; then
+    doctor_report FAIL ci "$job in $wf has no 'if: always()', so it is skipped when another job fails"
+    bad=1
+  fi
+  needs=$(ci_job_needs "$block")
+  while IFS= read -r id; do
+    [ -n "$id" ] && [ "$id" != "$job" ] || continue
+    grep -qxF "$id" <<< "$needs" || missing+="${missing:+, }$id"
+  done <<< "$ids"
+  if [ -n "$missing" ]; then
+    doctor_report FAIL ci "$job in $wf does not need: $missing; a failure there never reaches it"
+    bad=1
+  fi
+  hits=$(grep -vE '^[[:space:]]*(#|//)' "$path" | grep -E "(continue-on-error|continueOnError|allow_failure):[[:space:]]*[\"']?(true|[$])" || true)
+  if [ -n "$hits" ]; then
+    doctor_report WARN ci "$wf lets a step or job fail without failing the build; make sure it is not one $job depends on"
+  fi
+  [ "$bad" -eq 1 ] || doctor_report OK ci "CI result comes from $job in ${wf##*/}; make sure its jobs cover checks.full"
+}
+
+doctor_ci() {
+  local file="$1/.tech-decisions.yml" wf job
+  wf=$(tech_value "$file" ci workflow) || wf=""
+  job=$(tech_value "$file" ci result_job) || job=""
+  if [ -n "$wf" ] || [ -n "$job" ]; then doctor_ci_named "$1" "$wf" "$job"
+  else doctor_ci_search "$1"
+  fi
+}
+
 doctor_hooks() {
   local current
   current=$(git -C "$1" config --get core.hooksPath || true)
@@ -114,10 +267,21 @@ doctor_hooks() {
   fi
 }
 
+# True when one of the checks in $4 (comma-separated) is the result job $2.
+ci_requires_result() {
+  local required ctx
+  required=$(printf '%s' "$4" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+  while IFS= read -r ctx; do
+    [ -n "$ctx" ] || continue
+    if grep -qxF "$ctx" <<< "$required"; then return 0; fi
+  done <<< "$(ci_result_contexts "$1" "$2" "$3")"
+  return 1
+}
+
 # Only with --remote: asks GitHub, as the signed-in gh user, which checks a
 # merge requires. Rulesets and classic branch protection are separate APIs.
 doctor_merge() {
-  local target repo branch rules classic unread=0 names
+  local target repo branch rules classic unread=0 names file="$1/.tech-decisions.yml" job wf
   if ! command -v gh >/dev/null 2>&1; then doctor_report WARN merge "needs the GitHub CLI (gh)"; return 0; fi
   target=$(cd "$1" && gh repo view --json nameWithOwner,defaultBranchRef --jq '.nameWithOwner + " " + .defaultBranchRef.name' 2>/dev/null) || target=""
   repo="${target%% *}"; branch="${target#* }"
@@ -125,9 +289,18 @@ doctor_merge() {
   rules=$(gh api "repos/$repo/rules/branches/$branch" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | join(", ")' 2>/dev/null) || { rules=""; unread=1; }
   classic=$(gh api "repos/$repo/branches/$branch" --jq '(.protection.required_status_checks.contexts // []) | join(", ")' 2>/dev/null) || { classic=""; unread=1; }
   names="$rules${rules:+${classic:+, }}$classic"
-  if [ -n "$names" ]; then doctor_report OK merge "merging into $branch requires: $names. Make sure one of them runs workflow check"
-  elif [ "$unread" -eq 1 ]; then doctor_report WARN merge "could not read which checks $branch requires"
-  else doctor_report FAIL merge "no check is required to merge into $branch, so a failing check does not stop a merge"
+  job=$(tech_value "$file" ci result_job) || job=""
+  wf=$(tech_value "$file" ci workflow) || wf=""
+  if [ -z "$names" ]; then
+    if [ "$unread" -eq 1 ]; then doctor_report WARN merge "could not read which checks $branch requires"
+    else doctor_report FAIL merge "no check is required to merge into $branch, so a failing check does not stop a merge"
+    fi
+  elif [ -z "$job" ]; then
+    doctor_report OK merge "merging into $branch requires: $names. Make sure one of them runs workflow check"
+  elif ci_requires_result "$1" "$job" "$wf" "$names"; then
+    doctor_report OK merge "merging into $branch requires: $names, which includes the result job $job"
+  else
+    doctor_report FAIL merge "merging into $branch requires: $names, but not the result job $job, so a failing check does not stop a merge"
   fi
 }
 

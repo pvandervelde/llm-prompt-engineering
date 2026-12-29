@@ -280,13 +280,28 @@ active task. Each finding is a line on stderr; stdout has the summary:
 | `pipeline` | `workflow/pipelines.yml` is missing | The software pipeline has no `RUN` phase |
 | `checks` | No toolchain, an empty check list, or a listed check without a command | |
 | `run` | | Neither `run.smoke` nor `run.not_runnable` is set |
-| `ci` | No CI file calls `workflow check`, or its result is ignored with `\|\|` | Only `check --fast` is called, or the CI file lets a step fail |
+| `ci` | No CI file calls `workflow check`, or its result is ignored with `\|\|`. With a named result job: the workflow or the job is missing, the job has no `if: always()`, or its `needs` leaves another job in that workflow out | Only `check --fast` is called, or the CI file lets a step fail |
 | `hooks` | | The hooks in `.githooks` are off in this clone |
-| `merge` | With `--remote`: no check is required to merge into the default branch | The rules couldn't be read |
+| `merge` | With `--remote`: no check is required to merge into the default branch, or a named result job isn't one of them | The rules couldn't be read |
 
 `ci` looks for the command in the CI files themselves. If your CI calls it through another script,
 `doctor` can't see that. It never changes CI: that belongs to your repository or its template.
 `--remote` asks GitHub through your signed-in `gh`; nothing else in the engine uses the network.
+
+If CI runs the checks as separate jobs collected by one result job, name that job in
+`.tech-decisions.yml` instead of adding a job that repeats them:
+
+```yaml
+ci:
+  workflow: ".github/workflows/pr.yml"
+  result_job: "ci-result"
+```
+
+`doctor` then reads that one workflow rather than searching for `workflow check`: the job must
+exist, run even when another job fails (`if: always()` or `if: !cancelled()`), and `needs` every
+other job in the workflow, so no failure can bypass it. With `--remote` the result job itself must
+be required to merge. Whether those jobs cover `checks.full` is yours to keep true -- `doctor`
+cannot see inside them, and says so. Set both keys or neither; one alone is a `FAIL`.
 
 ### `complete --task <id> [--pipeline <name>]`
 

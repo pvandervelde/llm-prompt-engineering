@@ -87,6 +87,17 @@ checks:
   fast: [format_check, build]
   full: [format_check, lint, build, test, stubs]
 
+# Which workflow decides whether CI passed, and which job reports it. Set both
+# when CI runs the checks as separate jobs collected by one result job: then
+# `workflow doctor` checks that job -- it exists, it runs even when another job
+# fails (`if: always()`), it `needs` every other job in that workflow, and
+# `--remote` requires it to merge -- instead of looking for a job that calls
+# `workflow check`. Keeping those jobs in step with checks.full is up to you;
+# doctor cannot see inside them. Leave both null when one job runs the checks.
+ci:
+  workflow: null     # e.g. ".github/workflows/pr.yml"
+  result_job: null   # e.g. "ci-result"
+
 # How the RUN phase proves the application works. `smoke` must start it with
 # production-like configuration, exercise it, stop it, and exit non-zero on any
 # failure. If there is nothing to run, set not_runnable to the reason instead.
