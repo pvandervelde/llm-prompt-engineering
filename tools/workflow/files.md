@@ -10,7 +10,7 @@ them; it only tells you when `.tech-decisions.yml` lacks a block the engine read
 
 | File | Purpose | Written by | Read by |
 |---|---|---|---|
-| `.tech-decisions.yml` | The commands for this repository (build, test, lint), how to run the application, risk settings and coding standards | You, Architect | Engine, all agents |
+| `.tech-decisions.yml` | The commands for this repository (build, test, lint), how to run the application, which CI job reports the result, risk settings and coding standards | You, Architect | Engine, all agents |
 | `AGENTS.md` | What an agent should know about the project | You | All agents |
 | `.claude/settings.json` | Runs the workflow's hooks in Claude Code | You | Claude Code |
 | `docs/adr/ADR_TEMPLATE.md` | Starting point for a decision record | You | Architect |
@@ -79,3 +79,17 @@ bash tools/workflow/workflow.sh check
 ```
 
 `workflow doctor` reports whether CI has that step.
+
+If CI instead runs the checks as separate jobs and collects them in one result job, name that
+workflow and job in `.tech-decisions.yml` rather than adding a job that repeats the others:
+
+```yaml
+ci:
+  workflow: ".github/workflows/pr.yml"
+  result_job: "ci-result"
+```
+
+`doctor` then checks that job instead: it exists, it runs even when another job fails
+(`if: always()`), and it `needs` every other job in that workflow. Whether those jobs run
+everything in `checks.full` is yours to keep true — `doctor` cannot see inside them. Set both
+keys or neither.
