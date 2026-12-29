@@ -35,7 +35,7 @@ toolchains:
     lint:              "cargo clippy -- -D warnings"
     format_check:      "cargo fmt --check"
     coverage:          "cargo llvm-cov --json --output-path {out}"
-    mutation:          "cargo mutants --package {package} --timeout 60 --json"
+    mutation:          "cargo mutants --package {package} --timeout 60"
     mutation_engine:   "cargo-mutants"
     fuzz_list:         "cargo fuzz list"
     fuzz_run:          "cargo fuzz run {target} -- -max_total_time={seconds}"
