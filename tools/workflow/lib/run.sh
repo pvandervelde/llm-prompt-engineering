@@ -183,6 +183,45 @@ stack_toolchains() {
   [ -z "$1" ] || cut -f1 <<< "$1" | awk '!seen[$0]++' | paste -sd, -
 }
 
+# ---- test files ------------------------------------------------------------
+# Shared with hook.sh (frozen tests) and the gates.
+
+COMMON_TESTS='(^|/)tests?/|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|_test\.go$|(^|/)test_[^/]*\.py$'
+TEST_GLOBS=""
+load_test_globs() {
+  local root="$1" file="$2" toolchain dir raw glob prefix
+  TEST_GLOBS=""
+  while IFS=$'\t' read -r toolchain dir; do
+    [ -n "$toolchain" ] || continue
+    raw="$(tech_raw "$file" toolchains test_paths "$toolchain")" || continue
+    # test_paths are relative to the stack's folder.
+    prefix=""; [ "$dir" = "." ] || prefix="$(glob_escape "$dir")/"
+    while IFS= read -r glob; do
+      [ -z "$glob" ] || TEST_GLOBS+="$prefix$glob"$'\n'
+    done < <(split_list "$raw")
+  done < <(repo_stacks "$root" "$file")
+}
+
+# path_matches <path from the root> <glob, one per line>. A trailing "/" means
+# everything below it.
+path_matches() {
+  local glob
+  while IFS= read -r glob; do
+    [ -n "$glob" ] || continue
+    case "$glob" in */) glob="$glob*" ;; esac
+    glob="/$glob"
+    # "**/" also matches no folder at all; a "*" in case crosses slashes.
+    # shellcheck disable=SC2254
+    case "/$1" in ${glob//"/**/"//}|${glob//"/**/"//*/}) return 0 ;; esac
+  done <<< "$2"
+  return 1
+}
+
+# is_test <path from the root>: a usual test location, or one in test_paths.
+is_test() {
+  [[ "$1" =~ $COMMON_TESTS ]] || path_matches "$1" "$TEST_GLOBS"
+}
+
 # ---- step execution --------------------------------------------------------
 
 STEP_TOTAL=0
@@ -190,7 +229,7 @@ STEP_FAILED=()
 STEP_LOG_DIR=""
 
 step_record() {
-  local name="$1" rc="$2" log="$STEP_LOG_DIR/$1.log"
+  local name="$1" rc="$2" log="$STEP_LOG_DIR/${1//\//-}.log"  # gate names have a slash
   STEP_TOTAL=$((STEP_TOTAL + 1))
   if [ "$rc" -eq 0 ]; then
     echo "PASS  ${name}" >&2
@@ -478,22 +517,44 @@ require_check_names() {
 }
 
 cmd_check() {
-  local mode="full"
+  local mode="full" only="" have_only=0 base="" name
   while [ $# -gt 0 ]; do
     case "$1" in
       --fast) mode="fast"; shift ;;
+      --only) [ $# -gt 1 ] || die "check: --only needs a name"; only+=",$2"; have_only=1; shift 2 ;;
+      --base) [ $# -gt 1 ] || die "check: --base needs a ref"; base="$2"; shift 2 ;;
       *) die "check: unknown argument $1" ;;
     esac
   done
-  local root file names stacks
+  [ "$have_only" -eq 0 ] || [ "$mode" = "full" ] || die "check: use --only or --fast, not both"
+  [ "$have_only" -eq 1 ] || [ -z "$base" ] || die "check: --base only applies to --only"
+  local root file names stacks="" plain="" gates=""
   root="$(repo_root)"
   file="$root/.tech-decisions.yml"
-  names=$(check_names "$file" "$mode")
-  require_check_names "$names" "$mode"
-  stacks=$(repo_stacks "$root" "$file")
+  if [ "$have_only" -eq 1 ]; then
+    mode="only"
+    names=$(printf '%s' "$only" | tr ', \t' '\n' | awk 'NF && !seen[$0]++')
+    [ -n "$names" ] || die "check: --only needs a name"
+    while IFS= read -r name; do
+      if [[ " $GATE_NAMES " == *" $name "* ]]; then gates+="$name"$'\n'
+      elif [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]]; then plain+="$name"$'\n'
+      else die "check: unknown check or gate $(json_escape "$name")"
+      fi
+    done <<< "$names"
+    plain="${plain%$'\n'}"
+  else
+    names=$(check_names "$file" "$mode")
+    require_check_names "$names" "$mode"
+    plain="$names"
+  fi
+  # A gate on its own needs no toolchain.
+  [ -z "$plain" ] || stacks=$(repo_stacks "$root" "$file")
   steps_begin "$root" check
-  run_checks "$file" "$stacks" "$names"
-  if grep -qx stubs <<< "$names"; then step_stubs "$file" "" 0; fi
+  [ -z "$plain" ] || run_checks "$file" "$stacks" "$plain"
+  if grep -qx stubs <<< "$plain"; then step_stubs "$file" "" 0; fi
+  while IFS= read -r name; do
+    [ -z "$name" ] || step_gate "$name" "$file" "$base"
+  done <<< "$gates"
 
   local result="PASS"
   [ "${#STEP_FAILED[@]}" -eq 0 ] || result="FAIL"

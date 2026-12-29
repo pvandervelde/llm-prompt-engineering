@@ -15,6 +15,8 @@ WORKFLOW_SH="${REPO_ROOT}/tools/workflow/workflow.sh"
 PIPELINES_YML="${REPO_ROOT}/workflow/pipelines.yml"
 LIB_DIR="${REPO_ROOT}/tools/workflow/lib"
 
+unset GITHUB_BASE_REF  # set when this suite runs in a pull request
+
 PASS=0
 FAIL=0
 FAILED_NAMES=()
@@ -954,6 +956,126 @@ awk '/^  infrastructure:/ { for (i = 0; i < 4000; i++) print "    # padding padd
 wf "$SCR31" init --task big --pipeline software >/dev/null
 out=$(wf "$SCR31" gate --phase SPEC_REVIEW_GATE --verdict CLEAR)
 assert_eq "163 a pipeline longer than a pipe buffer still works" "RED" "$(json_field "$out" nextPhase)"
+
+echo
+echo "Tier 14 - check --only and the assertion-coverage gate"
+SCR32="$(mktemp -d)"; new_scratch "$SCR32"
+GATE=spec/assertion-coverage
+# only <names> [more args]: sets out, code and the gate's log.
+only() { out=$(wf "$SCR32" check --only "$@"); code=$?; LOG=$(cat "$SCR32/.llm/check/spec-assertion-coverage.log" 2>/dev/null); }
+# assertion <id> <module> [extra yaml line]
+assertion() {
+  printf '### %s: x\n\n```yaml\nid: %s\nmodule: %s\n%s\n```\n\n' "$1" "$1" "$2" "${3:-}" >> "$SCR32/docs/spec/assertions.md"
+}
+commit32() { (cd "$SCR32" && git add -A && git commit -q -m "$1"); }
+
+only build,test
+assert_eq "164 --only runs the named checks" "PASS|only|2" "$(json_field "$out" result)|$(json_field "$out" mode)|$(json_field "$out" steps)"
+only lint
+assert_contains "165 --only fails a named check without a command" "$out" '"failed":["lint"]'
+out=$(wf "$SCR32" check --only build --fast)
+assert_contains "166 --only and --fast are refused together" "$out" "use --only or --fast"
+out=$(wf "$SCR32" check --base main)
+assert_contains "167 --base needs --only" "$out" "--base only applies to --only"
+out=$(wf "$SCR32" check --only spec/nothing)
+assert_contains "168 an unknown gate is refused" "$out" "unknown check or gate spec/nothing"
+only "$GATE"
+assert_eq "169 the gate fails without assertions.md" "FAIL|1" "$(json_field "$out" result)|$code"
+
+mkdir -p "$SCR32/tests" "$SCR32/src/auth"
+assertion ASSERT-0001 auth
+assertion ASSERT-0002 billing
+echo 'def test_assert_0001_locks(): pass' > "$SCR32/tests/test_a.py"
+echo 'ASSERT-0002 is handled here' > "$SCR32/src/auth/a.txt"
+only "$GATE"
+assert_eq "170 an assertion named only outside test files fails" "FAIL" "$(json_field "$out" result)"
+assert_contains "171 the log names the assertion" "$LOG" "ASSERT-0002 (module: billing): no test names it"
+printf '# ASSERT-0002\n// assert_0002\n' >> "$SCR32/tests/test_a.py"
+only "$GATE"
+assert_eq "172 a comment does not count" "FAIL" "$(json_field "$out" result)"
+echo 'def test_assert_0002_bills(): pass' >> "$SCR32/tests/test_a.py"
+only "$GATE"
+assert_eq "173 the gate passes when tests name every assertion" "PASS|0" "$(json_field "$out" result)|$code"
+printf 'a\0b\nassert_0002\n' > "$SCR32/tests/fixture.bin"
+err=$(cd "$SCR32" && bash tools/workflow/workflow.sh check --only "$GATE" 2>&1 >/dev/null)
+assert_eq "173b a binary file among the tests makes no noise" "PASS  spec/assertion-coverage" "$err"
+rm "$SCR32/tests/fixture.bin"
+assertion ASSERT-0003 auth "status: deprecated"
+only "$GATE,build"
+assert_eq "174 a deprecated assertion is skipped; checks and gates combine" "PASS|2" "$(json_field "$out" result)|$(json_field "$out" steps)"
+printf '### ASSERT-0004: prose only\n\n' >> "$SCR32/docs/spec/assertions.md"
+only "$GATE"
+assert_contains "175 a heading without a yaml block fails" "$LOG" "ASSERT-0004: no yaml block"
+sed -i '/ASSERT-0004/d' "$SCR32/docs/spec/assertions.md"
+
+assertion ASSERT-0005 auth
+printf 'gates:\n  required: [%s]\nmodules:\n  auth: ["src/auth/**"]\n' "$GATE" >> "$SCR32/.tech-decisions.yml"
+rm "$SCR32/src/auth/a.txt"
+commit32 spec
+(cd "$SCR32" && git switch -q -c feature)
+only "$GATE" --base main
+assert_eq "176 a mapped module that did not change is skipped" "PASS" "$(json_field "$out" result)"
+only "$GATE"
+assert_contains "177 mapped modules need a base branch" "$LOG" "no base branch"
+only "$GATE" --base nowhere
+assert_contains "178 an unknown base fails" "$LOG" "fetch-depth: 0"
+echo x > "$SCR32/src/auth/b.txt"
+only "$GATE" --base main
+assert_contains "179 an uncommitted change to a mapped module counts" "$LOG" "ASSERT-0005 (module: auth)"
+commit32 auth
+(cd "$SCR32" && git update-ref refs/remotes/origin/main main)
+out=$(cd "$SCR32" && GITHUB_BASE_REF=main bash tools/workflow/workflow.sh check --only "$GATE" 2>/dev/null)
+assert_eq "180 the pull request's base branch is used" "FAIL" "$(json_field "$out" result)"
+(cd "$SCR32" && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main)
+only "$GATE"
+assert_contains "181 origin/HEAD is the fallback base" "$LOG" "ASSERT-0005 (module: auth)"
+sed -i 's|  auth: \["src/auth/\*\*"\]|  auth:\n    - "src/other/**"|' "$SCR32/.tech-decisions.yml"
+only "$GATE"
+assert_eq "182 a module mapped in a form that can't be read is still checked" "FAIL" "$(json_field "$out" result)"
+mkdir -p "$SCR32/checks"
+echo 'assert_0005' > "$SCR32/checks/a.py"
+only "$GATE"
+assert_eq "183 a folder outside test_paths is not a test" "FAIL" "$(json_field "$out" result)"
+sed -i 's|^  fake:$|  fake:\n    test_paths: ["checks/"]|' "$SCR32/.tech-decisions.yml"
+only "$GATE"
+assert_eq "184 test_paths adds test files" "PASS" "$(json_field "$out" result)"
+rm -r "$SCR32/checks"
+out=$(wf "$SCR32" check)
+assert_eq "185 a plain check runs no gate" "PASS|2" "$(json_field "$out" result)|$(json_field "$out" steps)"
+
+echo
+echo "Tier 15 - doctor and required gates"
+DOC_DIR="$SCR32"
+RUN_ONLY='bash tools/workflow/workflow.sh check --only'
+# gates_case <gates.required> <CI run lines...>
+gates_case() {
+  good_config "$SCR32"
+  [ -z "$1" ] || printf 'gates:\n  required: %s\n' "$1" >> "$SCR32/.tech-decisions.yml"
+  shift
+  mkdir -p "$SCR32/.github/workflows"
+  { printf 'jobs:\n  a:\n    steps:\n'; for line in "$@"; do printf '      - run: %s\n' "$line"; done; } > "$SCR32/.github/workflows/ci.yml"
+  doctor
+}
+gates_case "" "bash tools/workflow/workflow.sh check"
+assert_eq "186 without required gates doctor says nothing about gates" "" "$(grep ' gates:' <<< "$DOC_ERR")"
+gates_case "[$GATE]" "bash tools/workflow/workflow.sh check"
+assert_contains "187 a required gate CI does not run fails" "$DOC_ERR" "FAIL  gates: CI does not run $GATE"
+gates_case "[$GATE]" "bash tools/workflow/workflow.sh check" "$RUN_ONLY stubs,$GATE --base origin/main"
+assert_contains "188 a required gate CI runs passes" "$DOC_ERR" "OK    gates: CI runs every required gate"
+gates_case "[$GATE]" "$RUN_ONLY $GATE"
+assert_contains "189 check --only does not count as the full check" "$DOC_ERR" "FAIL  ci: CI does not run the workflow's checks"
+gates_case "[$GATE]" "$RUN_ONLY $GATE || true"
+assert_contains "190 an ignored gate result fails" "$DOC_ERR" "ignores the result of $GATE"
+gates_case "[spec/nothing]" "$RUN_ONLY spec/nothing"
+assert_contains "191 an unknown required gate fails" "$DOC_ERR" "lists spec/nothing, which is not a gate"
+gates_case $'\n    - spec/assertion-coverage' "$RUN_ONLY $GATE"
+assert_contains "192 a block list is refused, not ignored" "$DOC_ERR" "FAIL  gates: write gates.required"
+printf 'jobs:\n  b:\n    steps:\n      - run: %s %s\n' "$RUN_ONLY" "$GATE" > "$SCR32/.github/workflows/other.yml"
+good_config "$SCR32"
+printf 'gates:\n  required: [%s]\nci:\n  workflow: .github/workflows/ci.yml\n  result_job: a\n' "$GATE" >> "$SCR32/.tech-decisions.yml"
+printf 'jobs:\n  a:\n    if: always()\n    steps:\n      - run: true\n' > "$SCR32/.github/workflows/ci.yml"
+doctor
+assert_contains "193 with ci.workflow the gate must be in that workflow" "$DOC_ERR" "FAIL  gates: CI does not run $GATE"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

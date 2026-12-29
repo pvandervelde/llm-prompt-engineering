@@ -80,6 +80,17 @@ bash tools/workflow/workflow.sh check
 
 `workflow doctor` reports whether CI has that step.
 
+**Gates** are extra checks for CI, such as `spec/assertion-coverage`. They read committed files and
+git history, never `.llm/`. List the ones you use under `gates.required` in `.tech-decisions.yml`,
+and give CI a step for each, on a checkout with full history (`fetch-depth: 0`):
+
+```bash
+bash tools/workflow/workflow.sh check --only spec/assertion-coverage
+```
+
+`doctor` reports a required gate that CI doesn't run. To stop a merge, a repository admin must make
+the job a required status check. See [README.md](README.md#--only-and-gates).
+
 If CI instead runs the checks as separate jobs and collects them in one result job, name that
 workflow and job in `.tech-decisions.yml` rather than adding a job that repeats the others:
 
