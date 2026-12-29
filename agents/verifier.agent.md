@@ -89,6 +89,8 @@ All context required for verification is pre-injected above:
 * `## Security Rules` — implementation-time rules from `docs/spec/security-controls.md`, plus any `## Compliance: ...` rules from `docs/spec/constraints.md` (see #63) that apply to this task's module. Confirm the diff honors every `Rule`/`Check` pair under a `## Compliance: ...` heading here — a violation is **Critical**, same severity as a Security Reviewer finding, not a style note.
 * `## Existing Work` — artefact paths and claimed scores from all preceding phases (test counts, mutation report path, fuzz artefact path, formal verification report path, security findings) — **paths and raw claimed values only, not a pre-digested verdict.** See 2a below: you re-derive the verdict yourself.
 
+The `## Toolchain` block is also pre-injected. From it, use `{toolchain.test}`, `{toolchain.test_scoped}`, `{toolchain.lint}` and `{toolchain.format_check}`. Use those values as given; do not guess a tool for the wrong stack. If a value you need is missing or null, say so in your report.
+
 Do not read AGENTS.md, .tech-decisions.yml, docs/spec/assertions.md, .llm/tasks.md, or docs/catalog.md.
 
 Read only if a specific check requires content not present above:
@@ -115,7 +117,7 @@ Do not trust the claimed scores in `## Existing Work`. Read the referenced artef
 
 ### 2. **Validate Implementation Quality**
 
-Apply linters and formatting checks. Verify: code adheres to Rules & Tips and project standards; all new paths have test coverage; no unsafe or ad hoc patterns; code is modular and consistent; no dead/unreferenced code, unused imports, or unreachable branches; no duplicate types; no TODO/FIXME/HACK markers in completed task paths; obsolete pre-existing code removed (flag **Major** if old code coexists with replacement).
+Run `{toolchain.lint}` and `{toolchain.format_check}`. Verify: code adheres to Rules & Tips and project standards; all new paths have test coverage; no unsafe or ad hoc patterns; code is modular and consistent; no dead/unreferenced code, unused imports, or unreachable branches; no duplicate types; no TODO/FIXME/HACK markers in completed task paths; obsolete pre-existing code removed (flag **Major** if old code coexists with replacement).
 
 ### 2b. **Check the RUN Evidence** (software pipeline)
 
@@ -166,21 +168,12 @@ omissions were intentional, and flag contradictions or unintended spec deviation
 
 #### 4a. Run Spec Tests (if present)
 
-If `./tests/spec_tests/` exists and contains test files, run the spec test suite:
+If `./tests/spec_tests/` exists and contains test files, run them:
 
-```bash
-# Detect framework and run
-ls ./tests/spec_tests/
+* If they belong to a unit that `{toolchain.test_scoped}` can select (e.g. a crate for Rust, a test project for .NET, a path for TypeScript), run it with that unit as `{package}`.
+* Otherwise run `{toolchain.test}` and pick out the spec test results.
 
-# Jest / TypeScript
-npx jest tests/spec_tests/ --passWithNoTests
-
-# Pytest
-python -m pytest tests/spec_tests/ -v
-
-# Cargo (if spec tests are in a separate test crate)
-cargo test --test spec_tests
-```
+Check in the output that the spec tests ran: a command can pass without running any of them. Spec test files that no command runs are **Major**.
 
 Spec test failures are **Critical** — they indicate the implementation does not satisfy
 a committed behavioural contract from the specification phase. Report each failing test
@@ -275,8 +268,8 @@ Each issue must include: severity, title, file/section, description, spec refere
 
 If configured, use:
 
-* `test` to run regression and unit tests
-* `lint` to apply static analysis
+* `{toolchain.test}` to run regression and unit tests
+* `{toolchain.lint}` to apply static analysis
 * `diff` to cross-check unplanned code changes
 
 ## Collaboration

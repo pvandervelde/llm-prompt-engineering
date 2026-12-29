@@ -55,6 +55,8 @@ Execute this loop **exactly once per interaction**. One task, TDD workflow, two 
 
 Standards, interface contract, catalog slice, and security rules are pre-injected above. Do not read AGENTS.md, .tech-decisions.yml, or spec files already present above.
 
+The `## Toolchain` block is also pre-injected. From it, use `{toolchain.test}`, `{toolchain.test_scoped}`, `{toolchain.lint}`, `{toolchain.typecheck}` and `{toolchain.structural_search}`. Use those values as given; do not guess a tool for the wrong stack. If a value you need is missing or null, or its command doesn't cover the files you changed, say so in your report.
+
 Read only if missing from injected context:
 
 - `./docs/spec/constraints.md` — if implementation constraint not covered by Standards block
@@ -72,7 +74,7 @@ Before starting design, verify you're not duplicating work:
 
 - **Check shared registry & catalog**: Search for matching entries. Reuse rather than create new abstractions.
 - If Domain is Frontend, also check for existing components and patterns before creating new ones
-- **Run structural search** (e.g., `ast-grep`) for parsing, validation, error handling, or transformation functions. If similar code found, note it in commit message and write `.llm/findings/[descriptive-slug].md` under Deferred Issues with label `tech-debt,refactor`.
+- **Run structural search** with `{toolchain.structural_search}` for parsing, validation, error handling, or transformation functions. If similar code found, note it in commit message and write `.llm/findings/[descriptive-slug].md` under Deferred Issues with label `tech-debt,refactor`.
 - **Review interface spec** (or component spec if Domain is Frontend): Extract exact type definitions, function signatures, documentation, behavior specs, and dependencies.
 - **Check for stub files** and partial implementations. Only implement what's missing.
 
@@ -185,20 +187,20 @@ The test suite already exists and is committed. Do not create, modify, or delete
 - Use the patterns and constraints from `docs/spec/constraints.md`
 - Delegate to port interfaces (don't implement infrastructure)
 - Handle all error conditions as documented
-- Run tests frequently during implementation
+- Run tests frequently during implementation, with `{toolchain.test_scoped}`
 - Focus solely on making the documented behavior work correctly
 - Do not add functionality beyond what's documented and tested
 - If a test appears wrong, report it to the Conductor as a spec gap; do not edit it
 
 ### 9. **Final Validation**
 
-- Run lint and full test suite. Maximum 3 fix attempts. If validation still fails, **STOP** and report errors.
+- Run `{toolchain.lint}` and `{toolchain.test}`. Maximum 3 fix attempts. If validation still fails, **STOP** and report errors.
 
 If Domain is Frontend, also run:
 
-- (1) Linting (`npm run lint`, `eslint`, `stylelint`)
-- (2) Type checking (`tsc --noEmit` or equivalent)
-- (3) Full test suite for regressions
+- (1) Linting: `{toolchain.lint}`, plus a stylesheet linter if the repo configures one (e.g. `stylelint`)
+- (2) Type checking: `{toolchain.typecheck}`
+- (3) Full test suite for regressions: `{toolchain.test}`
 - (4) Accessibility audit (`axe`, `pa11y`, etc.)
 
 ### 9a. **Quality Validation**
