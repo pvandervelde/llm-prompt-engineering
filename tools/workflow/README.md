@@ -173,7 +173,7 @@ Applies the deterministic gate logic and returns one of `ADVANCE | PAUSE | FAIL`
 - `onPass` surfaces a declared side effect (currently only `open-pr`) for the conductor to
   perform — the engine itself never touches GitHub.
 
-### `check [--fast]`
+### `check [--fast] [--only <name>[,<name>] [--base <ref>]]`
 
 Runs this repo's own checks and reports the outcome. It needs no active task, so developers
 and CI can use the same command:
@@ -181,6 +181,7 @@ and CI can use the same command:
 ```bash
 ./tools/workflow/workflow.sh check          # checks.full
 ./tools/workflow/workflow.sh check --fast   # checks.fast
+./tools/workflow/workflow.sh check --only lint,stubs   # just these (see Gates)
 ```
 
 ```json
@@ -236,6 +237,56 @@ task in `.llm/tasks.md` has that issue. If
 search with `patterns` (one extended regex) and `exclude` (a list of globs, which replaces the
 default list of tests and docs) under `stubs:` in `.tech-decisions.yml`.
 
+#### `--only` and gates
+
+`--only` runs just the named checks, and reports `"mode": "only"`. A name is a key from your
+toolchain, `stubs`, or a **gate**. It can't be combined with `--fast`.
+
+A gate is a check for CI that doesn't rely on what an agent reported: it reads committed files and
+git history. A plain `check` and the hooks never run one. A gate whose input is missing **fails**.
+
+| Gate | Fails when |
+|---|---|
+| `spec/assertion-coverage` | An active assertion in `docs/spec/assertions.md` is named by no test |
+
+**`spec/assertion-coverage`**
+
+- Active means the assertion's YAML block has no `status: deprecated`. A `### ASSERT-` heading
+  without a YAML block fails: run `migrate-assertions` once.
+- A test names `ASSERT-0071` with `assert_0071`, `ASSERT-0071` or `Assert0071`, in any case, in a
+  file with a usual test name or folder, or one matching the toolchain's `test_paths`. Comment
+  lines don't count. It doesn't parse the language, so a string or a trailing comment does count.
+  Rust tests inside source files are only seen if `test_paths` includes those files.
+- **Which assertions.** All of them, unless `modules:` says which paths make up a module; then
+  that module's assertions are skipped when none of those paths differ from the base. Without
+  `modules:`, a pull request that adds assertions before their tests fails.
+
+  ```yaml
+  modules:
+    auth: ["src/auth/**"]
+  ```
+
+- **The base** is `--base`, else the pull request's target branch (`GITHUB_BASE_REF`), else
+  `origin/HEAD`. It is only needed when a module is mapped. In CI, check out the full history:
+
+  ```yaml
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+  - run: bash tools/workflow/workflow.sh check --only spec/assertion-coverage
+  ```
+
+**Requiring gates.** List the ones you use, on one line, and `doctor` fails when CI doesn't run
+them:
+
+```yaml
+gates:
+  required: [spec/assertion-coverage]
+```
+
+A failing job only stops a merge when it is required: a repository admin adds it to the branch's
+required status checks (or your result job's `needs`). `doctor --remote` reports what is required.
+
 ### `run [--release] [--pipeline <name>]`
 
 Executes the `RUN` phase. Its exit codes are the verdict: `gate` refuses any phase whose
@@ -281,8 +332,13 @@ active task. Each finding is a line on stderr; stdout has the summary:
 | `checks` | No toolchain, an empty check list, or a listed check without a command | |
 | `run` | | Neither `run.smoke` nor `run.not_runnable` is set |
 | `ci` | No CI file calls `workflow check`, or its result is ignored with `\|\|`. With a named result job: the workflow or the job is missing, the job has no `if: always()`, or its `needs` leaves another job in that workflow out | Only `check --fast` is called, or the CI file lets a step fail |
+| `gates` | A gate in `gates.required` is unknown, no CI file runs it with `check --only` (only `ci.workflow`, when set), or its result is ignored with `\|\|` | The CI file that runs it lets a step fail |
 | `hooks` | | The hooks in `.githooks` are off in this clone |
 | `merge` | With `--remote`: no check is required to merge into the default branch, or a named result job isn't one of them | The rules couldn't be read |
+
+A `check --only` line doesn't count as running `workflow check`. `gates` is only reported when
+`gates.required` lists something, and only sees a command written on one line, with the gate's
+name in it (not from a matrix variable).
 
 `ci` looks for the command in the CI files themselves. If your CI calls it through another script,
 `doctor` can't see that. It never changes CI: that belongs to your repository or its template.

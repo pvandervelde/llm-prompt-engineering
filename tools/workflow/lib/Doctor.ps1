@@ -77,20 +77,26 @@ function Test-DoctorRun {
     else { Add-DoctorResult WARN run "set run.smoke in .tech-decisions.yml to a command that starts and exercises the application, or run.not_runnable to the reason there is none" }
 }
 
-# Without ci.workflow and ci.result_job: CI should call `workflow check`, so
-# that a local pass and a CI pass mean the same thing. Only looks at the CI
-# files themselves, not at scripts they call.
-function Test-DoctorCiSearch {
+# The CI files a repository may have, from the root.
+function Get-CiFiles {
     param([string]$Root)
     $specs = @(
         ".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitea/workflows/*", ".forgejo/workflows/*",
         ".gitlab-ci.yml", "azure-pipelines*.yml", ".azure-pipelines/*", ".circleci/config.yml",
         "bitbucket-pipelines.yml", ".buildkite/*", ".woodpecker*", "Jenkinsfile") | ForEach-Object { ":(top)$_" }  # so PowerShell doesn't expand them
-    $paths = @(git -C $Root -c core.quotePath=false ls-files -co --exclude-standard -- @specs | Where-Object { Test-Path (Join-Path $Root $_) -PathType Leaf })
+    git -C $Root -c core.quotePath=false ls-files -co --exclude-standard -- @specs | Where-Object { Test-Path (Join-Path $Root $_) -PathType Leaf }
+}
+
+# Without ci.workflow and ci.result_job: CI should call `workflow check`, so
+# that a local pass and a CI pass mean the same thing. Only looks at the CI
+# files themselves, not at scripts they call.
+function Test-DoctorCiSearch {
+    param([string]$Root)
+    $paths = @(Get-CiFiles $Root)
     $calls = $false; $full = $false
     foreach ($path in $paths) {
         $lines = @(Get-Content (Join-Path $Root $path) | Where-Object { $_ -notmatch '^\s*(#|//)' })
-        $hits = @($lines | Where-Object { $_ -cmatch "workflow\.(sh|ps1)[`"']?\s+check([^A-Za-z_-]|$)" })
+        $hits = @($lines | Where-Object { $_ -cmatch "workflow\.(sh|ps1)[`"']?\s+check([^A-Za-z_-]|$)" -and $_ -cnotmatch '--only' })
         if ($hits.Count -eq 0) { continue }
         $calls = $true
         if (@($hits | Where-Object { $_ -notmatch '--fast' }).Count -gt 0) { $full = $true }
@@ -186,6 +192,50 @@ function Test-DoctorCi {
     else { Test-DoctorCiSearch -Root $Root }
 }
 
+# Each gate in gates.required must be run by CI, in ci.workflow when that is
+# set. Only a `check --only` written on one line is seen. No list, no check.
+function Test-DoctorGates {
+    param([string]$Root)
+    $file = Join-Path $Root ".tech-decisions.yml"
+    $raw = Get-TechRaw -Path $file -Block "gates" -Key "required"
+    if ($null -eq $raw) { return }
+    if (-not $raw -or ($raw.StartsWith("[") -and -not $raw.Contains("]"))) {
+        Add-DoctorResult FAIL gates "write gates.required as a list on one line, e.g. [spec/assertion-coverage]"; return
+    }
+    $names = @(Split-InlineList $raw)
+    if ($names.Count -eq 0) { return }
+    $wf = Get-TechValue -Path $file -Block "ci" -Key "workflow"
+    $files = if ($wf) { @($wf) } else { @(Get-CiFiles $Root) }
+    $bad = $false
+    foreach ($gate in $names) {
+        if ($GateNames -cnotcontains $gate) {
+            Add-DoctorResult FAIL gates "gates.required lists $gate, which is not a gate; known: $($GateNames -join ', ')"
+            $bad = $true; continue
+        }
+        $pattern = "workflow\.(sh|ps1)[`"']?\s+check\s(.*\s)?--only\s+[`"']?([A-Za-z0-9/_-]+,)*$([regex]::Escape($gate))([,`"' ;&|]|$)"
+        $found = $false
+        foreach ($path in $files) {
+            $full = Join-Path $Root $path
+            if (-not (Test-Path $full -PathType Leaf)) { continue }
+            $lines = @(Get-Content $full | Where-Object { $_ -notmatch '^\s*(#|//)' })
+            $hits = @($lines | Where-Object { $_ -cmatch $pattern })
+            if ($hits.Count -eq 0) { continue }
+            $found = $true
+            if (@($hits | Where-Object { $_ -match '\|\|\s*(true|:|echo|exit 0)' }).Count -gt 0) {
+                Add-DoctorResult FAIL gates "$path ignores the result of $gate"; $bad = $true
+            }
+            if (@($lines | Where-Object { $_ -cmatch "(continue-on-error|continueOnError|allow_failure):\s*[`"']?(true|[$])" }).Count -gt 0) {
+                Add-DoctorResult WARN gates "$path lets a step or job fail without failing the build; make sure it is not the one that runs $gate"
+            }
+        }
+        if (-not $found) {
+            Add-DoctorResult FAIL gates "CI does not run $gate; add this step: bash tools/workflow/workflow.sh check --only $gate"
+            $bad = $true
+        }
+    }
+    if (-not $bad) { Add-DoctorResult OK gates "CI runs every required gate" }
+}
+
 function Test-DoctorHooks {
     param([string]$Root)
     $current = git -C $Root config --get core.hooksPath
@@ -247,6 +297,7 @@ function Invoke-Doctor {
     Test-DoctorChecks $root
     Test-DoctorRun $root
     Test-DoctorCi $root
+    Test-DoctorGates $root
     Test-DoctorHooks $root
     if ($remote) { Test-DoctorMerge $root }
     $result = if ($script:DoctorFailed.Count -gt 0) { "FAIL" } elseif ($script:DoctorWarned.Count -gt 0) { "WARN" } else { "OK" }

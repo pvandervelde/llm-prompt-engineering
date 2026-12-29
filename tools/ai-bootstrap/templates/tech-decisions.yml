@@ -98,6 +98,21 @@ ci:
   workflow: null     # e.g. ".github/workflows/pr.yml"
   result_job: null   # e.g. "ci-result"
 
+# Checks for CI that don't trust what an agent reported. Run one with
+# `workflow check --only <gate>`; a gate with missing input fails. List the gates
+# this repository uses, on one line, so `workflow doctor` fails when CI doesn't
+# run one. Making the CI job required to merge is a repository admin's job.
+# Gates: spec/assertion-coverage
+gates:
+  required: []   # e.g. [spec/assertion-coverage]
+
+# Optional: which paths make up each module named in docs/spec/assertions.md.
+# spec/assertion-coverage skips a mapped module when none of its paths changed;
+# assertions of every other module are always checked.
+modules: {}
+# modules:
+#   auth: ["src/auth/**"]
+
 # How the RUN phase proves the application works. `smoke` must start it with
 # production-like configuration, exercise it, stop it, and exit non-zero on any
 # failure. If there is nothing to run, set not_runnable to the reason instead.

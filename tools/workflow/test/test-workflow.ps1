@@ -13,6 +13,7 @@
 #>
 
 $ErrorActionPreference = "Stop"
+$env:GITHUB_BASE_REF = $null  # set when this suite runs in a pull request
 
 # TEMP is only set on Windows.
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
@@ -971,6 +972,129 @@ $big | Set-Content "$scr31/workflow/pipelines.yml"
 Invoke-Wf $scr31 @("init", "--task", "big", "--pipeline", "software") | Out-Null
 $r = Invoke-Wf $scr31 @("gate", "--phase", "SPEC_REVIEW_GATE", "--verdict", "CLEAR")
 Assert-Eq "163 a pipeline longer than a pipe buffer still works" "RED" (Get-JsonField $r.Output "nextPhase")
+
+Write-Host ""
+Write-Host "Tier 14 - check --only and the assertion-coverage gate"
+$scr32 = Join-Path $env:TEMP "wf-ps-t32-$(Get-Random)"
+New-Scratch $scr32
+$gate = "spec/assertion-coverage"
+function Invoke-Only([string[]]$Extra) {
+    $r = Invoke-Wf $scr32 (@("check", "--only") + $Extra)
+    $log = "$scr32/.llm/check/spec-assertion-coverage.log"
+    $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+    $r | Add-Member -NotePropertyName Log -NotePropertyValue "$text" -PassThru
+}
+function Add-Assertion([string]$Id, [string]$Module, [string]$Extra = "") {
+    $fence = '```'
+    Add-Content "$scr32/docs/spec/assertions.md" "### ${Id}: x`n`n${fence}yaml`nid: $Id`nmodule: $Module`n$Extra`n$fence`n"
+}
+function Save-Commit([string]$Message) { git -C $scr32 add -A; git -C $scr32 commit -q -m $Message }
+function Get-Result($r) { Get-JsonField $r.Output "result" }
+
+$r = Invoke-Only "build,test"
+Assert-Eq "164 --only runs the named checks" "PASS|only|2" "$(Get-Result $r)|$(Get-JsonField $r.Output 'mode')|$(Get-JsonField $r.Output 'steps')"
+$r = Invoke-Only "lint"
+Assert-Contains "165 --only fails a named check without a command" $r.Output '"failed":["lint"]'
+$r = Invoke-Wf $scr32 @("check", "--only", "build", "--fast")
+Assert-Contains "166 --only and --fast are refused together" $r.Output "use --only or --fast"
+$r = Invoke-Wf $scr32 @("check", "--base", "main")
+Assert-Contains "167 --base needs --only" $r.Output "--base only applies to --only"
+$r = Invoke-Only "spec/nothing"
+Assert-Contains "168 an unknown gate is refused" $r.Output "unknown check or gate spec/nothing"
+$r = Invoke-Only $gate
+Assert-Eq "169 the gate fails without assertions.md" "FAIL|1" "$(Get-Result $r)|$($r.ExitCode)"
+
+New-Item -ItemType Directory -Path "$scr32/tests", "$scr32/src/auth" -Force | Out-Null
+Add-Assertion "ASSERT-0001" "auth"
+Add-Assertion "ASSERT-0002" "billing"
+"def test_assert_0001_locks(): pass" | Set-Content "$scr32/tests/test_a.py"
+"ASSERT-0002 is handled here" | Set-Content "$scr32/src/auth/a.txt"
+$r = Invoke-Only $gate
+Assert-Eq "170 an assertion named only outside test files fails" "FAIL" (Get-Result $r)
+Assert-Contains "171 the log names the assertion" $r.Log "ASSERT-0002 (module: billing): no test names it"
+Add-Content "$scr32/tests/test_a.py" "# ASSERT-0002`n// assert_0002"
+$r = Invoke-Only $gate
+Assert-Eq "172 a comment does not count" "FAIL" (Get-Result $r)
+Add-Content "$scr32/tests/test_a.py" "def test_assert_0002_bills(): pass"
+$r = Invoke-Only $gate
+Assert-Eq "173 the gate passes when tests name every assertion" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Add-Assertion "ASSERT-0003" "auth" "status: deprecated"
+$r = Invoke-Only "$gate,build"
+Assert-Eq "174 a deprecated assertion is skipped; checks and gates combine" "PASS|2" "$(Get-Result $r)|$(Get-JsonField $r.Output 'steps')"
+Add-Content "$scr32/docs/spec/assertions.md" "### ASSERT-0004: prose only`n"
+$r = Invoke-Only $gate
+Assert-Contains "175 a heading without a yaml block fails" $r.Log "ASSERT-0004: no yaml block"
+$kept = @(Get-Content "$scr32/docs/spec/assertions.md" | Where-Object { $_ -notmatch 'ASSERT-0004' })
+$kept | Set-Content "$scr32/docs/spec/assertions.md"
+
+Add-Assertion "ASSERT-0005" "auth"
+Add-Content "$scr32/.tech-decisions.yml" "gates:`n  required: [$gate]`nmodules:`n  auth: [`"src/auth/**`"]"
+Remove-Item "$scr32/src/auth/a.txt"
+Save-Commit "spec"
+git -C $scr32 switch -q -c feature
+$r = Invoke-Only @($gate, "--base", "main")
+Assert-Eq "176 a mapped module that did not change is skipped" "PASS" (Get-Result $r)
+$r = Invoke-Only $gate
+Assert-Contains "177 mapped modules need a base branch" $r.Log "no base branch"
+$r = Invoke-Only @($gate, "--base", "nowhere")
+Assert-Contains "178 an unknown base fails" $r.Log "fetch-depth: 0"
+"x" | Set-Content "$scr32/src/auth/b.txt"
+$r = Invoke-Only @($gate, "--base", "main")
+Assert-Contains "179 an uncommitted change to a mapped module counts" $r.Log "ASSERT-0005 (module: auth)"
+Save-Commit "auth"
+git -C $scr32 update-ref refs/remotes/origin/main main
+$env:GITHUB_BASE_REF = "main"
+$r = Invoke-Only $gate
+$env:GITHUB_BASE_REF = $null
+Assert-Eq "180 the pull request's base branch is used" "FAIL" (Get-Result $r)
+git -C $scr32 symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+$r = Invoke-Only $gate
+Assert-Contains "181 origin/HEAD is the fallback base" $r.Log "ASSERT-0005 (module: auth)"
+Edit-File "$scr32/.tech-decisions.yml" '^  auth: \["src/auth/\*\*"\]' "  auth:`n    - `"src/other/**`""
+$r = Invoke-Only $gate
+Assert-Eq "182 a module mapped in a form that can't be read is still checked" "FAIL" (Get-Result $r)
+New-Item -ItemType Directory -Path "$scr32/checks" -Force | Out-Null
+"assert_0005" | Set-Content "$scr32/checks/a.py"
+$r = Invoke-Only $gate
+Assert-Eq "183 a folder outside test_paths is not a test" "FAIL" (Get-Result $r)
+Edit-File "$scr32/.tech-decisions.yml" '^  fake:$' "  fake:`n    test_paths: [`"checks/`"]"
+$r = Invoke-Only $gate
+Assert-Eq "184 test_paths adds test files" "PASS" (Get-Result $r)
+Remove-Item -Recurse -Force "$scr32/checks"
+$r = Invoke-Wf $scr32 @("check")
+Assert-Eq "185 a plain check runs no gate" "PASS|2" "$(Get-Result $r)|$(Get-JsonField $r.Output 'steps')"
+
+Write-Host ""
+Write-Host "Tier 15 - doctor and required gates"
+$script:DocDir = $scr32
+$runOnly = "bash tools/workflow/workflow.sh check --only"
+function Invoke-GatesCase([string]$Required, [string[]]$Lines) {
+    Set-GoodConfig $scr32
+    if ($Required) { Add-Content "$scr32/.tech-decisions.yml" "gates:`n  required: $Required" }
+    New-Item -ItemType Directory -Path "$scr32/.github/workflows" -Force | Out-Null
+    $steps = @($Lines | ForEach-Object { "      - run: $_" })
+    (@("jobs:", "  a:", "    steps:") + $steps) | Set-Content "$scr32/.github/workflows/ci.yml"
+    Get-Doctor
+}
+$r = Invoke-GatesCase "" @("bash tools/workflow/workflow.sh check")
+Assert-Eq "186 without required gates doctor says nothing about gates" "False" ($r.Notes -match ' gates:')
+$r = Invoke-GatesCase "[$gate]" @("bash tools/workflow/workflow.sh check")
+Assert-Contains "187 a required gate CI does not run fails" $r.Notes "FAIL  gates: CI does not run $gate"
+$r = Invoke-GatesCase "[$gate]" @("bash tools/workflow/workflow.sh check", "$runOnly stubs,$gate --base origin/main")
+Assert-Contains "188 a required gate CI runs passes" $r.Notes "OK    gates: CI runs every required gate"
+$r = Invoke-GatesCase "[$gate]" @("$runOnly $gate")
+Assert-Contains "189 check --only does not count as the full check" $r.Notes "FAIL  ci: CI does not run the workflow's checks"
+$r = Invoke-GatesCase "[$gate]" @("$runOnly $gate || true")
+Assert-Contains "190 an ignored gate result fails" $r.Notes "ignores the result of $gate"
+$r = Invoke-GatesCase "[spec/nothing]" @("$runOnly spec/nothing")
+Assert-Contains "191 an unknown required gate fails" $r.Notes "lists spec/nothing, which is not a gate"
+$r = Invoke-GatesCase "`n    - $gate" @("$runOnly $gate")
+Assert-Contains "192 a block list is refused, not ignored" $r.Notes "FAIL  gates: write gates.required"
+@("jobs:", "  b:", "    steps:", "      - run: $runOnly $gate") | Set-Content "$scr32/.github/workflows/other.yml"
+Set-GoodConfig $scr32
+Add-Content "$scr32/.tech-decisions.yml" "gates:`n  required: [$gate]`nci:`n  workflow: .github/workflows/ci.yml`n  result_job: a"
+@("jobs:", "  a:", "    if: always()", "    steps:", "      - run: true") | Set-Content "$scr32/.github/workflows/ci.yml"
+Assert-Contains "193 with ci.workflow the gate must be in that workflow" (Get-Doctor).Notes "FAIL  gates: CI does not run $gate"
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

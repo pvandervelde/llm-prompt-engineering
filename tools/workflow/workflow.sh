@@ -12,6 +12,8 @@ source "${SCRIPT_DIR}/lib/pipeline.sh"
 source "${SCRIPT_DIR}/lib/state.sh"
 # shellcheck source=lib/run.sh
 source "${SCRIPT_DIR}/lib/run.sh"
+# shellcheck source=lib/gates.sh
+source "${SCRIPT_DIR}/lib/gates.sh"
 # shellcheck source=lib/doctor.sh
 source "${SCRIPT_DIR}/lib/doctor.sh"
 

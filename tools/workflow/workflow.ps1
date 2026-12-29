@@ -22,6 +22,7 @@ Import-Module powershell-yaml -ErrorAction Stop
 
 . (Join-Path $PSScriptRoot "lib/State.ps1")
 . (Join-Path $PSScriptRoot "lib/Run.ps1")
+. (Join-Path $PSScriptRoot "lib/Gates.ps1")
 . (Join-Path $PSScriptRoot "lib/Doctor.ps1")
 
 $ValidReasons = @("spec-gap", "blocked", "safety-critical-survivor", "formal-counterexample", "critical-finding", "fail")

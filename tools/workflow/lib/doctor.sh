@@ -76,6 +76,14 @@ doctor_run() {
   fi
 }
 
+# The CI files a repository may have, from the root.
+ci_files() {
+  git -C "$1" -c core.quotePath=false ls-files -co --exclude-standard -- \
+    '.github/workflows/*.yml' '.github/workflows/*.yaml' '.gitea/workflows/*' '.forgejo/workflows/*' \
+    '.gitlab-ci.yml' 'azure-pipelines*.yml' '.azure-pipelines/*' '.circleci/config.yml' \
+    'bitbucket-pipelines.yml' '.buildkite/*' '.woodpecker*' 'Jenkinsfile'
+}
+
 # Without ci.workflow and ci.result_job: CI should call `workflow check`, so
 # that a local pass and a CI pass mean the same thing. Only looks at the CI
 # files themselves, not at scripts they call.
@@ -84,7 +92,7 @@ doctor_ci_search() {
   while IFS= read -r path; do
     [ -f "$root/$path" ] || continue
     count=$((count + 1))
-    hits=$(grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "workflow\.(sh|ps1)[\"']?[[:space:]]+check([^A-Za-z_-]|$)" || true)
+    hits=$(grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "workflow\.(sh|ps1)[\"']?[[:space:]]+check([^A-Za-z_-]|$)" | grep -vE -- '--only' || true)
     [ -n "$hits" ] || continue
     calls=1
     if grep -qvE -- '--fast' <<< "$hits"; then full=1; fi
@@ -94,10 +102,7 @@ doctor_ci_search() {
     if grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "(continue-on-error|continueOnError|allow_failure):[[:space:]]*[\"']?(true|[$])" >/dev/null; then
       doctor_report WARN ci "$path lets a step or job fail without failing the build; make sure it is not the one that runs workflow check"
     fi
-  done < <(git -C "$root" -c core.quotePath=false ls-files -co --exclude-standard -- \
-    '.github/workflows/*.yml' '.github/workflows/*.yaml' '.gitea/workflows/*' '.forgejo/workflows/*' \
-    '.gitlab-ci.yml' 'azure-pipelines*.yml' '.azure-pipelines/*' '.circleci/config.yml' \
-    'bitbucket-pipelines.yml' '.buildkite/*' '.woodpecker*' 'Jenkinsfile')
+  done < <(ci_files "$root")
   if [ "$count" -eq 0 ]; then doctor_report FAIL ci "no CI configuration found; it should run: bash tools/workflow/workflow.sh check"
   elif [ "$calls" -eq 0 ]; then doctor_report FAIL ci "CI does not run the workflow's checks; add this step: bash tools/workflow/workflow.sh check"
   elif [ "$full" -eq 0 ]; then doctor_report WARN ci "CI only runs check --fast; run the full check before merging"
@@ -257,6 +262,46 @@ doctor_ci() {
   fi
 }
 
+# Each gate in gates.required must be run by CI, in ci.workflow when that is
+# set. Only a `check --only` written on one line is seen. No list, no check.
+doctor_gates() {
+  local root="$1" file="$1/.tech-decisions.yml" raw wf files path lines hits gate bad=0 names
+  raw=$(tech_raw "$file" gates required) || return 0
+  if [ -z "$raw" ] || [[ "$raw" == \[* && "$raw" != *\]* ]]; then
+    doctor_report FAIL gates "write gates.required as a list on one line, e.g. [spec/assertion-coverage]"
+    return 0
+  fi
+  names=$(split_list "$raw")
+  case "$names" in ""|null) return 0 ;; esac
+  wf=$(tech_value "$file" ci workflow) || wf=""
+  if [ -n "$wf" ]; then files="$wf"; else files=$(ci_files "$root"); fi
+  while IFS= read -r gate; do
+    if [[ " $GATE_NAMES " != *" $gate "* ]]; then
+      doctor_report FAIL gates "gates.required lists $gate, which is not a gate; known: ${GATE_NAMES// /, }"
+      bad=1; continue
+    fi
+    hits=""
+    while IFS= read -r path; do
+      [ -n "$path" ] && [ -f "$root/$path" ] || continue
+      lines=$(grep -vE '^[[:space:]]*(#|//)' "$root/$path" \
+        | grep -E "workflow\.(sh|ps1)[\"']?[[:space:]]+check[[:space:]](.*[[:space:]])?--only[[:space:]]+[\"']?([A-Za-z0-9/_-]+,)*${gate}([,\"' ;&|]|$)" || true)
+      [ -n "$lines" ] || continue
+      hits+="$lines"
+      if grep -qE '\|\|[[:space:]]*(true|:|echo|exit 0)' <<< "$lines"; then
+        doctor_report FAIL gates "$path ignores the result of $gate"; bad=1
+      fi
+      if grep -vE '^[[:space:]]*(#|//)' "$root/$path" | grep -E "(continue-on-error|continueOnError|allow_failure):[[:space:]]*[\"']?(true|[$])" >/dev/null; then
+        doctor_report WARN gates "$path lets a step or job fail without failing the build; make sure it is not the one that runs $gate"
+      fi
+    done <<< "$files"
+    if [ -z "$hits" ]; then
+      doctor_report FAIL gates "CI does not run $gate; add this step: bash tools/workflow/workflow.sh check --only $gate"
+      bad=1
+    fi
+  done <<< "$names"
+  [ "$bad" -eq 1 ] || doctor_report OK gates "CI runs every required gate"
+}
+
 doctor_hooks() {
   local current
   current=$(git -C "$1" config --get core.hooksPath || true)
@@ -324,6 +369,7 @@ cmd_doctor() {
   doctor_checks "$root"
   doctor_run "$root"
   doctor_ci "$root"
+  doctor_gates "$root"
   doctor_hooks "$root"
   [ "$remote" -eq 0 ] || doctor_merge "$root"
   [ "${#DOCTOR_WARNED[@]}" -eq 0 ] || result="WARN"

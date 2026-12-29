@@ -38,31 +38,6 @@ field() { state_get_field "$STATE" "$1" | sed -E 's/[[:space:]]+$//'; }
 
 frozen_phase() { case "$(field 'Current Phase')" in GREEN) echo GREEN ;; REFACTOR) echo REFACTOR ;; esac; }
 
-COMMON_TESTS='(^|/)tests?/|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|_test\.go$|(^|/)test_[^/]*\.py$'
-TEST_GLOBS=""
-load_test_globs() {
-  local toolchain raw
-  toolchain="$(resolve_toolchain "$ROOT" "$TECH")"
-  [ -n "$toolchain" ] || return 0
-  raw="$(tech_raw "$TECH" toolchains test_paths "$toolchain")" || return 0
-  TEST_GLOBS="$(split_list "$raw")"
-}
-
-# is_test <path from the root>: a usual test location, or one in test_paths.
-is_test() {
-  local glob
-  if grep -qE "$COMMON_TESTS" <<< "$1"; then return 0; fi
-  while IFS= read -r glob; do
-    [ -n "$glob" ] || continue
-    case "$glob" in */) glob="$glob*" ;; esac
-    glob="/$glob"
-    # "**/" also matches no folder at all; a "*" in case crosses slashes.
-    # shellcheck disable=SC2254
-    case "/$1" in ${glob//"/**/"//}|${glob//"/**/"//*/}) return 0 ;; esac
-  done <<< "$TEST_GLOBS"
-  return 1
-}
-
 # ---- checks ------------------------------------------------------------------
 
 # run_check <fast|full>. A repository without a toolchain has nothing to run
@@ -102,7 +77,7 @@ hook_edit() {
     /*|[a-z]:*) return 0 ;;  # outside this repository
   esac
   shopt -u nocasematch
-  load_test_globs
+  load_test_globs "$ROOT" "$TECH"
   is_test "$path" || return 0
   if [ "$(field Status)" = paused ] && [ "$(json_text agent_type)" = Tester ]; then return 0; fi
   echo "BLOCKED: $path is a test file and the pipeline is in $phase. Tests are frozen after RED. If a test is wrong, report it to the Conductor as a spec gap; do not edit it." >&2
@@ -123,7 +98,7 @@ hook_commit() {
   local phase path blocked=0
   phase="$(frozen_phase)"
   if [ -n "$phase" ] && [ "$(field Status)" != paused ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
-    load_test_globs
+    load_test_globs "$ROOT" "$TECH"
     while IFS= read -r path; do
       if [ -n "$path" ] && is_test "$path"; then
         echo "BLOCKED: $path is a test file and the pipeline is in $phase" >&2

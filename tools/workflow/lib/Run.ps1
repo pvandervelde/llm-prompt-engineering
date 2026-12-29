@@ -73,6 +73,38 @@ function Resolve-Toolchain {
     return Get-TechValue -Path $Path -Block "toolchains" -Key "default"
 }
 
+# ---- test files ------------------------------------------------------------
+# Matches hook.sh, which uses the Bash version.
+
+$CommonTests = '(^|/)tests?/|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|_test\.go$|(^|/)test_[^/]*\.py$'
+
+function Get-TestGlobs {
+    param([string]$Root, [string]$Path)
+    $toolchain = Resolve-Toolchain -Root $Root -Path $Path
+    if (-not $toolchain) { return @() }
+    $raw = Get-TechRaw -Path $Path -Block "toolchains" -Key "test_paths" -Sub $toolchain
+    if ($null -eq $raw) { return @() }
+    return @(Split-InlineList $raw)
+}
+
+# A trailing "/" means everything below it. "**/" also matches no folder at all;
+# a "*" crosses slashes, as in the Bash version.
+function Test-PathGlob {
+    param([string]$Path, [string[]]$Globs)
+    foreach ($glob in @($Globs | Where-Object { $_ })) {
+        if ($glob.EndsWith("/")) { $glob += "*" }
+        $glob = "/$glob"
+        if ("/$Path" -clike $glob.Replace("/**/", "/") -or "/$Path" -clike $glob.Replace("/**/", "/*/")) { return $true }
+    }
+    return $false
+}
+
+# A usual test location, or one in test_paths.
+function Test-IsTest {
+    param([string]$Path, [string[]]$Globs)
+    return ($Path -cmatch $CommonTests) -or (Test-PathGlob -Path $Path -Globs $Globs)
+}
+
 # ---- step execution --------------------------------------------------------
 
 $script:StepTotal = 0
@@ -84,7 +116,7 @@ function Write-Note { param([string]$Text) [Console]::Error.WriteLine($Text) }
 
 function Add-StepResult {
     param([string]$Name, [int]$ExitCode)
-    $log = Join-Path $script:StepLogDir "$Name.log"
+    $log = Join-Path $script:StepLogDir "$($Name.Replace('/', '-')).log"  # gate names have a slash
     $script:StepTotal++
     if ($ExitCode -eq 0) { Write-Note "PASS  $Name"; return }
     $script:StepFailed += $Name
@@ -338,20 +370,43 @@ function Invoke-CheckSteps {
 
 function Invoke-Check {
     param([string[]]$ArgList)
-    $mode = "full"
-    foreach ($a in @($ArgList | Where-Object { $_ })) {
-        if ($a -eq "--fast") { $mode = "fast" } else { Fail "check: unknown argument $a" }
+    $mode = "full"; $only = @(); $haveOnly = $false; $base = ""
+    $items = @($ArgList | Where-Object { $_ })
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        switch -CaseSensitive ($items[$i]) {
+            "--fast" { $mode = "fast" }
+            "--only" { if ($i + 1 -ge $items.Count) { Fail "check: --only needs a name" }; $only += $items[++$i]; $haveOnly = $true }
+            "--base" { if ($i + 1 -ge $items.Count) { Fail "check: --base needs a ref" }; $base = $items[++$i] }
+            default { Fail "check: unknown argument $($items[$i])" }
+        }
     }
+    if ($haveOnly -and $mode -ne "full") { Fail "check: use --only or --fast, not both" }
+    if (-not $haveOnly -and $base) { Fail "check: --base only applies to --only" }
     $root = Get-RepoRoot
     $techFile = Join-Path $root ".tech-decisions.yml"
-    $names = @(Get-CheckNames -TechFile $techFile -Mode $mode)
-    $toolchain = Resolve-Toolchain -Root $root -Path $techFile
+    $plain = @(); $gates = @(); $toolchain = ""
+    if ($haveOnly) {
+        $mode = "only"
+        # PowerShell turns an unquoted a,b into "a b", so spaces separate too.
+        $names = @(($only -join ",") -split '[,\s]+' | Where-Object { $_ } | Select-Object -Unique)
+        if ($names.Count -eq 0) { Fail "check: --only needs a name" }
+        foreach ($name in $names) {
+            if ($GateNames -ccontains $name) { $gates += $name }
+            elseif ($name -match '^[A-Za-z0-9_-]+$') { $plain += $name }
+            else { Fail "check: unknown check or gate $name" }
+        }
+    } else {
+        $plain = @(Get-CheckNames -TechFile $techFile -Mode $mode)
+    }
+    # A gate on its own needs no toolchain.
+    if ($plain.Count -gt 0) { $toolchain = Resolve-Toolchain -Root $root -Path $techFile }
     Start-Steps -Root $root -Kind "check"
-    Invoke-CheckSteps -TechFile $techFile -Toolchain $toolchain -Names $names
-    if ($names -ccontains "stubs") { Invoke-StubStep -TechFile $techFile -CurrentTask "" -Release $false }
+    if ($plain.Count -gt 0) { Invoke-CheckSteps -TechFile $techFile -Toolchain $toolchain -Names $plain }
+    if ($plain -ccontains "stubs") { Invoke-StubStep -TechFile $techFile -CurrentTask "" -Release $false }
+    foreach ($gate in $gates) { Invoke-GateStep -Name $gate -TechFile $techFile -Base $base }
 
     $result = if ($script:StepFailed.Count -eq 0) { "PASS" } else { "FAIL" }
-    [PSCustomObject]@{ result = $result; mode = $mode; toolchain = $toolchain; steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/check" } | ConvertTo-Json -Compress
+    [PSCustomObject]@{ result = $result; mode = $mode; toolchain = "$toolchain"; steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/check" } | ConvertTo-Json -Compress
     if ($result -ne "PASS") { exit 1 }
 }
 
