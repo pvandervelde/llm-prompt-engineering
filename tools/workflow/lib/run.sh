@@ -105,8 +105,9 @@ resolve_toolchain() {
   tech_value "$file" toolchains default || true
 }
 
-# A folder such as "[id]" must not be read as a pattern.
-glob_escape() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
+# A folder such as "[id]" must not be read as a pattern. Each special character
+# becomes a class of its own: Git for Windows reads a backslash as a slash.
+glob_escape() { printf '%s' "$1" | sed 's/[[*?]/[&]/g'; }
 
 # The toolchain whose manifest sits directly in <dir> ("" for the root).
 directory_toolchain() {

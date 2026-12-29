@@ -92,8 +92,9 @@ function Resolve-Toolchain {
 # The toolchain whose manifest sits directly in a folder ("" for the root).
 function Get-DirectoryToolchain {
     param([string]$Root, [string]$Path, [object[]]$Entries, [string]$Directory)
-    # A folder such as "[id]" must not be read as a pattern.
-    $prefix = if ($Directory) { ($Directory -replace '([\[\]*?\\])', '\$1') + "/" } else { "" }
+    # A folder such as "[id]" must not be read as a pattern. Each special character
+    # becomes a class of its own: Git for Windows reads a backslash as a slash.
+    $prefix = if ($Directory) { ($Directory -replace '([\[*?])', '[$1]') + "/" } else { "" }
     foreach ($entry in $Entries) {
         foreach ($glob in $entry.Globs) {
             if (@(Get-RepoFiles $Root $Path "$prefix$glob").Count -gt 0) { return $entry.Name }
