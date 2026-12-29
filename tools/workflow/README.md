@@ -287,6 +287,9 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 | `quality/mutation` | The mutation score of the changed source files is below a target |
 | `security/findings` | A scanner report has an open Critical or High finding |
 
+Before turning one on in a repository that already has code, read
+[Rolling out in an existing repository](#rolling-out-in-an-existing-repository).
+
 **`spec/assertion-coverage`**
 
 - Active means the assertion's YAML block has no `status: deprecated`. A `### ASSERT-` heading
@@ -316,7 +319,8 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 
 **`spec/traceability`** reads the same test files and names as above, but only numbers of four
 digits or more, so a helper such as `assert_200()` isn't taken for an assertion. It doesn't read
-`.llm/tasks.md`, which isn't committed.
+`.llm/tasks.md`, which isn't committed. Assertions written in another format (`RCA-001`, say) aren't
+read, so a file with only those has nothing to trace to, and fails.
 
 **`test/red-green-integrity`** looks at each commit from the base to `HEAD`. A commit whose subject
 doesn't start with `test:` or `test(scope):` may add test files, but not change or delete one. It
@@ -361,6 +365,11 @@ or StrykerJS (`reports/mutation/mutation.json` by default).
   A changed file without mutants is only noted when others have some, so check that CI mutates
   everything that changed.
 - When no source file changed, it passes without a report.
+- Give it the report **file**, not the tool's console output, which isn't the report:
+  `mutants.out/outcomes.json` (cargo-mutants), `reports/mutation/mutation.json` (StrykerJS), or
+  `reports/mutation-report.json` below the `--output` folder (Stryker.NET).
+- Stryker reports hold absolute paths. Run Stryker and the gate on the same checkout path; if
+  Stryker runs in a container, mount the repository at that path, or no file matches.
 - The Bash version needs `jq`.
 
 **`security/findings`** reads SARIF 2.1.0 reports that your scanners make in the CI job (Semgrep,
@@ -652,6 +661,63 @@ never by this engine; `init` writes those sections as empty placeholders and lea
 alone afterward. `## Context`'s internal shape is deliberately not the engine's concern —
 it differs by pipeline (software vs. infrastructure need different slices); see
 `claude-agents/conductor.md` Step 2 for what the Conductor writes there.
+
+## Rolling out in an existing repository
+
+Installing the workflow blocks nothing by itself: a gate runs only when your CI calls it. Turn them
+on one at a time.
+
+1. **Install.** Run the framework's `tools/ai-bootstrap/bootstrap-ai-repo.sh` (or `.ps1`) from the
+   repository. It never overwrites a file, so an existing `.tech-decisions.yml` stays as it is: copy
+   the `toolchains`, `checks`, `run`, `gates`, `criticality` and `mutation_targets` blocks you lack
+   from `templates/tech-decisions.yml`. Review any hooks it added.
+2. **Run `doctor`**, then `check`, and fix what they report. If CI already runs the same checks in
+   several jobs, set `ci.workflow` and `ci.result_job` rather than adding a job that repeats them.
+3. **Trial a gate** in a job that isn't required to merge. With `ci.result_job` set, put it in a
+   separate workflow file, because the result job must need every job in its own workflow.
+4. **Require it** once it passes on a few pull requests: add it to `gates.required`, and have a
+   repository admin make the job a required check.
+
+Some gates judge what was already there, so prepare for that. Suggested order:
+
+| Gate | On existing code | Before you turn it on |
+|---|---|---|
+| `quality/coverage-ratchet` | Compares with the merge base, so old gaps don't fail it | Make CI produce both reports |
+| `security/findings` | Fails on every open finding, old ones too | Fix or suppress them, or scan only for new ones: Semgrep's `--baseline-commit <merge base>` does that; Trivy reads `.trivyignore` |
+| `spec/traceability` | Fails until there are `ASSERT-NNNN` assertions | Convert your assertions; `migrate-assertions` only adds YAML blocks to `ASSERT-` headings |
+| `spec/assertion-coverage` | Every active assertion without a test fails it | Write the tests, or map `modules:` so only changed modules are checked |
+| `quality/mutation` | Scores whole changed files, so a small edit to a large, weakly tested file can fail, and take long | Check the scores and run time of your large files first |
+| `test/red-green-integrity` | Reads only the pull request's commits, but every branch's | Run it on task branches only, as below |
+
+People and dependency bots don't usually commit test changes separately, so limit red-green to the
+pipeline's `task/*` branches with a condition on the step:
+
+```yaml
+- if: startsWith(github.head_ref, 'task/')
+  run: bash tools/workflow/workflow.sh check --only test/red-green-integrity
+```
+
+Renaming a branch skips it. [Issue #104](https://github.com/pvandervelde/llm-prompt-engineering/issues/104)
+tracks building this into the gate, and making mutation and assertion coverage judge only the change.
+
+## Upgrading
+
+1. Pull the framework (a full clone, not a shallow one).
+2. From your repository, run `bootstrap-ai-repo.sh update` (or `.ps1`). It replaces the engine, and
+   stops if you edited it. It keeps your changed pipeline and hooks, and never edits
+   `.tech-decisions.yml`, `AGENTS.md` or `.claude/settings.json`.
+3. Copy new settings you want from `templates/tech-decisions.yml`. Update names some missing blocks,
+   but not the optional `gates`, `modules` or `toolchains.ignore`.
+4. Run `doctor` and `check`, review the diff, and commit it with `tools/workflow/framework.lock`.
+
+To go back, revert that commit.
+
+Changes to watch for when upgrading:
+
+- **More than one toolchain.** `check`, `run` and the hooks now cover each stack the repository has,
+  not only the first one detected, so checks that never ran before may fail. Use `toolchains.ignore`
+  to leave a manifest out.
+- **CI gates** are new and off until CI calls them.
 
 ## Testing
 

@@ -87,6 +87,10 @@ Pull this framework, then run from the repo:
 from a framework checkout older than that version. Repos set up before this file existed can be
 updated too: their files are recognised from the framework's git history, so use a full clone.
 
+See [Upgrading](../workflow/README.md#upgrading) for what to do after an update, and
+[Rolling out in an existing repository](../workflow/README.md#rolling-out-in-an-existing-repository)
+before turning on CI gates.
+
 `--force` (`-Force`) used to overwrite everything, including your settings. It now means `update`.
 
 ## Templates
@@ -105,6 +109,9 @@ a human or CI directly:
 |---|---|---|
 | `toolchains` | Conductor (`## Toolchain` context block) | Resolves abstract capabilities (test, mutation, fuzz, formal, ...) to concrete commands for the detected stack |
 | `checks` | `workflow check`, `workflow run` | Which toolchain commands make up the `fast` and `full` checks. CI should call `workflow check` instead of repeating them |
+| `gates` | `workflow check --only`, `workflow doctor` | The reports the CI gates read, and `required`: the gates CI must run |
+| `modules` | `workflow check --only spec/assertion-coverage` | Optional: the paths that make up each assertion module |
+| `ci` | `workflow doctor` | Optional: the workflow and result job that report CI |
 | `run` | `workflow run` (the `RUN` phase) | `smoke`: the command that starts and exercises the application, or `not_runnable`: why there is nothing to run. **You must set one of them**; `RUN` pauses until you do |
 | `mutation_targets` | QA Engineer | Per-mutation-engine minimum score, keyed by the same criticality classes as `criticality` below — not comparable across engines, hence one block per engine |
 | `criticality` | `workflow gate` (AUDIT phase), QA Engineer | Glob-maps module paths to a criticality class (`safety_critical`, `parser`, `domain_logic`, `api_boundary`, `adapter`); first match wins, unmapped paths default to `domain_logic` |

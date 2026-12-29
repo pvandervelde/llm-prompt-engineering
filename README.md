@@ -62,6 +62,10 @@ After pulling a newer version of this framework, run it again with `update`. See
 [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md), and
 [tools/workflow/files.md](./tools/workflow/files.md) for what each file is for.
 
+In a repository that already has code, turn on the CI gates one at a time: see
+[Rolling out](tools/workflow/README.md#rolling-out-in-an-existing-repository). To move a repository to a
+newer version of the framework, see [Upgrading](tools/workflow/README.md#upgrading).
+
 ## Use the Agents
 
 Work in the repo you set up, not in this one. You plan with a few agents, then the **Conductor**
