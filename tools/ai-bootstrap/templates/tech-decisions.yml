@@ -106,9 +106,16 @@ ci:
 # `workflow check --only <gate>`; a gate with missing input fails. List the gates
 # this repository uses, on one line, so `workflow doctor` fails when CI doesn't
 # run one. Making the CI job required to merge is a repository admin's job.
-# Gates: spec/assertion-coverage, spec/traceability, test/red-green-integrity
+# Gates: spec/assertion-coverage, spec/traceability, test/red-green-integrity,
+#        quality/coverage-ratchet, quality/mutation
 gates:
   required: []   # e.g. [spec/assertion-coverage]
+  # Reports the quality gates read. CI makes them; don't commit them.
+  coverage:
+    report: null        # Cobertura XML for this commit
+    base_report: null   # Cobertura XML for the merge base
+  mutation:
+    report: null        # cargo-mutants outcomes.json, or the Stryker JSON report
 
 # Optional: which paths make up each module named in docs/spec/assertions.md.
 # spec/assertion-coverage skips a mapped module when none of its paths changed;

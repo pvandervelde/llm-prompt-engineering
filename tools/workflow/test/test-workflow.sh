@@ -1131,6 +1131,96 @@ gate "$R" --base main
 assert_eq "205 the branch passes again without those commits" "PASS" "$(json_field "$out" result)"
 
 echo
+echo "Tier 17 - coverage ratchet and mutation"
+SCR34="$(mktemp -d)"; new_scratch "$SCR34"
+gate34() { out=$(wf "$SCR34" check --only "$@"); code=$?; LOG=$(cat "$SCR34/.llm/check/${1//\//-}.log" 2>/dev/null); }
+C=quality/coverage-ratchet; M=quality/mutation
+# cov <file> <line-rate>
+cov() { printf '<?xml version="1.0"?>\n<coverage\n  line-rate="%s" version="1">\n<packages/></coverage>\n' "$2" > "$SCR34/$1"; }
+mkdir -p "$SCR34/out" "$SCR34/src/safety"
+echo 'out/' > "$SCR34/.gitignore"
+gate34 "$C"
+assert_contains "206 coverage without settings fails" "$LOG" "set gates.coverage.report"
+printf 'gates:\n  coverage:\n    report: out/head.xml\n    base_report: out/base.xml\n' >> "$SCR34/.tech-decisions.yml"
+cov out/head.xml 0.80
+gate34 "$C"
+assert_contains "207 a missing base report fails" "$LOG" "out/base.xml does not exist"
+cov out/base.xml 0.80
+gate34 "$C"
+assert_eq "208 equal coverage passes" "PASS|0" "$(json_field "$out" result)|$code"
+cov out/head.xml 0.7999
+gate34 "$C"
+assert_contains "209 lower coverage fails" "$LOG" "coverage went down"
+echo '<nothing/>' > "$SCR34/out/head.xml"
+gate34 "$C"
+assert_contains "210 an unreadable report fails" "$LOG" "no line-rate found"
+cov out/head.xml 0.9
+(cd "$SCR34" && git add -f out/head.xml && git commit -q -m report)
+gate34 "$C"
+assert_contains "211 a committed report fails" "$LOG" "is committed"
+(cd "$SCR34" && git rm -q --cached out/head.xml && git commit -q -m unreport)
+
+# mutation_config <engine>
+mutation_config() {
+  good_config "$SCR34"
+  sed -i "s|^  fake:\$|  fake:\n    mutation_engine: \"$1\"|" "$SCR34/.tech-decisions.yml"
+  cat >> "$SCR34/.tech-decisions.yml" <<TD
+gates:
+  mutation:
+    report: out/mutation.json
+mutation_targets:
+  $1:
+    safety_critical: 90
+    domain_logic: 50
+criticality:
+  safety_critical: ["src/safety/**"]
+  domain_logic: []
+TD
+}
+# cargo_report "<file> <summary>"...
+cargo_report() {
+  local list='{"scenario":"Baseline","summary":"Success"}' item
+  for item in "$@"; do list+=",{\"scenario\":{\"Mutant\":{\"file\":\"${item% *}\"}},\"summary\":\"${item#* }\"}"; done
+  printf '{"outcomes":[%s]}\n' "$list" > "$SCR34/out/mutation.json"
+}
+mutation_config cargo-mutants
+(cd "$SCR34" && git add -A && git commit -q -m config && git switch -q -c feature)
+gate34 "$M" --base main
+assert_eq "212 no changed source file passes without a report" "PASS" "$(json_field "$out" result)"
+echo 'fn a() {}' > "$SCR34/src/a.rs"
+echo 'fn s() {}' > "$SCR34/src/safety/s.rs"
+gate34 "$M" --base main
+assert_contains "213 changed source without a report fails" "$LOG" "out/mutation.json does not exist"
+cargo_report "src/a.rs CaughtMutant" "src/a.rs MissedMutant" "src/a.rs Unviable" "src/safety/s.rs Timeout"
+gate34 "$M" --base main
+assert_eq "214 scores on target pass" "PASS|0" "$(json_field "$out" result)|$code"
+assert_contains "215 the log has a score per class" "$LOG" "domain_logic: 1 of 2 mutants detected, target 50%"
+cargo_report "src/a.rs CaughtMutant" "src/safety/s.rs CaughtMutant" "src/safety/s.rs MissedMutant"
+gate34 "$M" --base main
+assert_contains "216 a class below its target fails" "$LOG" "safety_critical is below its target"
+cargo_report "src/other.rs CaughtMutant"
+gate34 "$M" --base main
+assert_contains "217 a report without the changed files fails" "$LOG" "no mutant in any changed source file"
+cargo_report "src/a.rs Failure"
+gate34 "$M" --base main
+assert_eq "218 an unknown mutant result fails" "FAIL" "$(json_field "$out" result)"
+echo '{"modules":[]}' > "$SCR34/out/mutation.json"
+gate34 "$M" --base main
+assert_contains "219 a report of another shape fails" "$LOG" "can't be read as a cargo-mutants report"
+
+mutation_config stryker-js
+printf '{"files":{"src/a.js":{"mutants":[{"status":"Killed"},{"status":"NoCoverage"},{"status":"Ignored"}]}}}' > "$SCR34/out/mutation.json"
+echo 'x' > "$SCR34/src/a.js"
+gate34 "$M" --base main
+assert_eq "220 a Stryker report on target passes" "PASS" "$(json_field "$out" result)"
+printf '{"projectRoot":"%s","files":{"src/a.js":{"mutants":[{"status":"Survived"}]}}}' "$SCR34" > "$SCR34/out/mutation.json"
+gate34 "$M" --base main
+assert_contains "221 a surviving mutant under projectRoot counts" "$LOG" "domain_logic is below its target"
+mutation_config mystery
+gate34 "$M" --base main
+assert_contains "222 an unknown engine fails" "$LOG" "mutation_engine must be"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"
