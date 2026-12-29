@@ -3,7 +3,7 @@
 # files and git history, never an agent's report, and fails when its input is
 # missing. Mirrors Gates.ps1. Sourced by workflow.sh after run.sh.
 
-GATE_NAMES="spec/assertion-coverage"
+GATE_NAMES="spec/assertion-coverage spec/traceability test/red-green-integrity"
 GATE_BASE=""
 
 # gate_base <--base value or empty> <log>: sets GATE_BASE to the merge base, or
@@ -109,12 +109,53 @@ gate_assertion_coverage() {
   return "$bad"
 }
 
+# Every ASSERT-NNNN a test file names exists and is active. Only four digits or
+# more count, so a helper such as assert_200() isn't read as an assertion.
+gate_traceability() {
+  local tech="$1" log="$2" spec="$ROOT_DIR/docs/spec/assertions.md" known=" " retired=" " id module status number bad=0
+  if [ ! -f "$spec" ]; then echo "docs/spec/assertions.md is missing" >> "$log"; return 1; fi
+  while IFS=$'\x01' read -r id module status; do
+    [ -n "$id" ] || continue
+    if [ "$status" = "deprecated" ]; then retired+="${id#ASSERT-} "; else known+="${id#ASSERT-} "; fi
+  done <<< "$(gate_assertions "$spec")"
+  for number in $(gate_tested_ids "$tech"); do
+    [ "${#number}" -ge 4 ] || continue
+    if [[ "$retired" == *" $number "* ]]; then echo "ASSERT-$number: named by a test, but deprecated" >> "$log"; bad=1
+    elif [[ "$known" != *" $number "* ]]; then echo "ASSERT-$number: named by a test, but not in docs/spec/assertions.md" >> "$log"; bad=1
+    fi
+  done
+  return "$bad"
+}
+
+# Only a `test:` commit may change or delete a test that exists. Adding one is
+# fine. Merge commits are not looked at.
+gate_red_green() {
+  local tech="$1" base="$2" log="$3" sha subject status path commits bad=0
+  gate_base "$base" "$log" || return 1
+  load_test_globs "$ROOT_DIR" "$tech"
+  commits=$(git -C "$ROOT_DIR" log --no-merges --format='%H %s' "$GATE_BASE..HEAD" 2>> "$log") || return 1
+  while read -r sha subject; do
+    [ -n "$sha" ] || continue
+    [[ ! "$subject" =~ ^test(\([^\)]*\))?!?: ]] || continue
+    while IFS=$'\t' read -r status path; do
+      case "$status" in A*|"") continue ;; esac
+      case "$path" in *.md) continue ;; esac
+      is_test "$path" || continue
+      echo "${sha:0:10} \"$subject\" changes the test $path" >> "$log"; bad=1
+    done < <(git -C "$ROOT_DIR" -c core.quotePath=false diff-tree -r --root --no-commit-id --no-renames --name-status "$sha")
+  done <<< "$commits"
+  [ "$bad" -eq 0 ] || echo "Change tests in a commit of their own, with a subject starting test:" >> "$log"
+  return "$bad"
+}
+
 # step_gate <name> <tech file> <--base value or empty>
 step_gate() {
   local name="$1" log="$STEP_LOG_DIR/${1//\//-}.log" rc=0
   : > "$log"
   case "$name" in
     spec/assertion-coverage) gate_assertion_coverage "$2" "$3" "$log" || rc=1 ;;
+    spec/traceability) gate_traceability "$2" "$log" || rc=1 ;;
+    test/red-green-integrity) gate_red_green "$2" "$3" "$log" || rc=1 ;;
   esac
   step_record "$name" "$rc"
 }

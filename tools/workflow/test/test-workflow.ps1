@@ -1173,6 +1173,66 @@ Add-Content "$scr32/.tech-decisions.yml" "gates:`n  required: [$gate]`nci:`n  wo
 Assert-Contains "193 with ci.workflow the gate must be in that workflow" (Get-Doctor).Notes "FAIL  gates: CI does not run $gate"
 
 Write-Host ""
+Write-Host "Tier 16 - traceability and red-green integrity"
+$scr33 = Join-Path $env:TEMP "wf-ps-t33-$(Get-Random)"
+New-Scratch $scr33
+function Invoke-Gate33([string]$Name, [string[]]$Extra = @()) {
+    $r = Invoke-Wf $scr33 (@("check", "--only", $Name) + $Extra)
+    $log = "$scr33/.llm/check/$($Name.Replace('/', '-')).log"
+    $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+    $r | Add-Member -NotePropertyName Log -NotePropertyValue "$text" -PassThru
+}
+function Save-33([string]$Message) { git -C $scr33 add -A; git -C $scr33 commit -q -m $Message }
+$t = "spec/traceability"; $rg = "test/red-green-integrity"
+$r = Invoke-Gate33 $t
+Assert-Eq "194 traceability fails without assertions.md" "FAIL" (Get-Result $r)
+New-Item -ItemType Directory -Path "$scr33/tests", "$scr33/src" -Force | Out-Null
+$fence = '```'
+"${fence}yaml`nid: ASSERT-0001`n$fence`n${fence}yaml`nid: ASSERT-0002`nstatus: deprecated`n$fence" | Set-Content "$scr33/docs/spec/assertions.md"
+"def test_assert_0001(): assert_200(r)" | Set-Content "$scr33/tests/test_a.py"
+$r = Invoke-Gate33 $t
+Assert-Eq "195 tests naming real assertions pass; assert_200 is not one" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Add-Content "$scr33/tests/test_a.py" "def test_assert_0002(): pass`ndef test_assert_0009(): pass"
+$r = Invoke-Gate33 $t
+Assert-Contains "196 a deprecated assertion in a test fails" $r.Log "ASSERT-0002: named by a test, but deprecated"
+Assert-Contains "197 an unknown assertion in a test fails" $r.Log "ASSERT-0009: named by a test, but not in"
+
+"x = 1" | Set-Content "$scr33/src/a.py"
+Save-33 "chore: base"
+git -C $scr33 switch -q -c feature
+$r = Invoke-Gate33 $rg
+Assert-Contains "198 red-green needs a base" $r.Log "no base branch"
+"def test_b(): pass" | Set-Content "$scr33/tests/test_b.py"
+Save-33 "test: red"
+"x = 2" | Set-Content "$scr33/src/a.py"
+"def test_c(): pass" | Set-Content "$scr33/tests/test_c.py"
+Save-33 "feat: green, with a new test"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Eq "199 code and new tests after a test commit pass" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Add-Content "$scr33/tests/test_b.py" "# looser"
+Save-33 "test(mutation): kill a mutant"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Eq "200 a test(scope): commit may change a test" "PASS" (Get-Result $r)
+Add-Content "$scr33/tests/test_b.py" "# weaker"
+Save-33 "feat: make it pass"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Eq "201 another commit changing a test fails" "FAIL|1" "$(Get-Result $r)|$($r.ExitCode)"
+Assert-Contains "202 the log names the commit and the test" $r.Log '"feat: make it pass" changes the test tests/test_b.py'
+git -C $scr33 reset -q --hard "HEAD~1"
+git -C $scr33 rm -q tests/test_a.py
+git -C $scr33 commit -q -m "refactor: tidy"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Contains "203 deleting a test fails" $r.Log "changes the test tests/test_a.py"
+git -C $scr33 reset -q --hard "HEAD~1"
+git -C $scr33 mv tests/test_b.py src/b.py
+git -C $scr33 commit -q -m "fix: move"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Contains "204 moving a test away fails" $r.Log "changes the test tests/test_b.py"
+git -C $scr33 reset -q --hard "HEAD~1"
+$r = Invoke-Gate33 $rg @("--base", "main")
+Assert-Eq "205 the branch passes again without those commits" "PASS" (Get-Result $r)
+
+Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="
 if ($script:FailCount -gt 0) {
     Write-Host "Failed scenarios:"

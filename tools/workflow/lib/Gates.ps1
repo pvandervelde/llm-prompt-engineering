@@ -2,7 +2,7 @@
 # files and git history, never an agent's report, and fails when its input is
 # missing. Mirrors gates.sh. Dot-sourced by workflow.ps1 after Run.ps1.
 
-$GateNames = @("spec/assertion-coverage")
+$GateNames = @("spec/assertion-coverage", "spec/traceability", "test/red-green-integrity")
 
 # Returns the merge base with --base, or with the branch the pull request targets.
 # Writes why it can't to the log and returns "".
@@ -116,11 +116,58 @@ function Test-GateAssertionCoverage {
     return $ok
 }
 
+# Every ASSERT-NNNN a test file names exists and is active. Only four digits or
+# more count, so a helper such as assert_200() isn't read as an assertion.
+function Test-GateTraceability {
+    param([string]$TechFile, [string]$Log)
+    $spec = Join-Path $script:StepRoot "docs/spec/assertions.md"
+    if (-not (Test-Path $spec -PathType Leaf)) { Add-Content $Log "docs/spec/assertions.md is missing"; return $false }
+    $known = @{}; $retired = @{}
+    foreach ($a in @(Get-GateAssertions $spec)) {
+        if ($a.status -ceq "deprecated") { $retired[$a.id.Substring(7)] = $true } else { $known[$a.id.Substring(7)] = $true }
+    }
+    $ok = $true
+    foreach ($number in @((Get-GateTestedIds $TechFile).Keys | Sort-Object)) {
+        if ($number.Length -lt 4) { continue }
+        if ($retired.ContainsKey($number)) { Add-Content $Log "ASSERT-${number}: named by a test, but deprecated"; $ok = $false }
+        elseif (-not $known.ContainsKey($number)) { Add-Content $Log "ASSERT-${number}: named by a test, but not in docs/spec/assertions.md"; $ok = $false }
+    }
+    return $ok
+}
+
+# Only a `test:` commit may change or delete a test that exists. Adding one is
+# fine. Merge commits are not looked at.
+function Test-GateRedGreen {
+    param([string]$TechFile, [string]$Base, [string]$Log)
+    $sha = Get-GateBase -Ref $Base -Log $Log
+    if (-not $sha) { return $false }
+    $globs = @(Get-TestGlobs -Root $script:StepRoot -Path $TechFile)
+    $commits = @(git -C $script:StepRoot log --no-merges --format="%H %s" "$sha..HEAD")
+    if ($LASTEXITCODE -ne 0) { Add-Content $Log "git log failed"; return $false }
+    $ok = $true
+    foreach ($commit in $commits) {
+        $id, $subject = $commit -split ' ', 2
+        if ($subject -cmatch '^test(\([^)]*\))?!?:') { continue }
+        foreach ($line in @(git -C $script:StepRoot -c core.quotePath=false diff-tree -r --root --no-commit-id --no-renames --name-status $id)) {
+            $status, $path = $line -split "`t", 2
+            if ($status.StartsWith("A") -or $path -cmatch '\.md$' -or -not (Test-IsTest -Path $path -Globs $globs)) { continue }
+            Add-Content $Log "$($id.Substring(0, 10)) `"$subject`" changes the test $path"
+            $ok = $false
+        }
+    }
+    if (-not $ok) { Add-Content $Log "Change tests in a commit of their own, with a subject starting test:" }
+    return $ok
+}
+
 function Invoke-GateStep {
     param([string]$Name, [string]$TechFile, [string]$Base)
     $log = Join-Path $script:StepLogDir "$($Name.Replace('/', '-')).log"
     Set-Content -Path $log -Value $null
     $ok = $false
-    if ($Name -ceq "spec/assertion-coverage") { $ok = Test-GateAssertionCoverage -TechFile $TechFile -Base $Base -Log $log }
+    switch -CaseSensitive ($Name) {
+        "spec/assertion-coverage" { $ok = Test-GateAssertionCoverage -TechFile $TechFile -Base $Base -Log $log }
+        "spec/traceability" { $ok = Test-GateTraceability -TechFile $TechFile -Log $log }
+        "test/red-green-integrity" { $ok = Test-GateRedGreen -TechFile $TechFile -Base $Base -Log $log }
+    }
     Add-StepResult -Name $Name -ExitCode $(if ($ok) { 0 } else { 1 })
 }

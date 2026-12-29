@@ -1078,6 +1078,56 @@ doctor
 assert_contains "193 with ci.workflow the gate must be in that workflow" "$DOC_ERR" "FAIL  gates: CI does not run $GATE"
 
 echo
+echo "Tier 16 - traceability and red-green integrity"
+SCR33="$(mktemp -d)"; new_scratch "$SCR33"
+# gate <gate> [args]: sets out, code and the gate's log.
+gate() { out=$(wf "$SCR33" check --only "$@"); code=$?; LOG=$(cat "$SCR33/.llm/check/${1//\//-}.log" 2>/dev/null); }
+commit33() { (cd "$SCR33" && git add -A && git commit -q -m "$1"); }
+T=spec/traceability; R=test/red-green-integrity
+gate "$T"
+assert_eq "194 traceability fails without assertions.md" "FAIL" "$(json_field "$out" result)"
+mkdir -p "$SCR33/tests" "$SCR33/src"
+printf '```yaml\nid: ASSERT-0001\n```\n```yaml\nid: ASSERT-0002\nstatus: deprecated\n```\n' > "$SCR33/docs/spec/assertions.md"
+printf 'def test_assert_0001(): assert_200(r)\n' > "$SCR33/tests/test_a.py"
+gate "$T"
+assert_eq "195 tests naming real assertions pass; assert_200 is not one" "PASS|0" "$(json_field "$out" result)|$code"
+printf 'def test_assert_0002(): pass\ndef test_assert_0009(): pass\n' >> "$SCR33/tests/test_a.py"
+gate "$T"
+assert_contains "196 a deprecated assertion in a test fails" "$LOG" "ASSERT-0002: named by a test, but deprecated"
+assert_contains "197 an unknown assertion in a test fails" "$LOG" "ASSERT-0009: named by a test, but not in"
+
+echo 'x = 1' > "$SCR33/src/a.py"
+commit33 "chore: base"
+(cd "$SCR33" && git switch -q -c feature)
+gate "$R"
+assert_contains "198 red-green needs a base" "$LOG" "no base branch"
+echo 'def test_b(): pass' > "$SCR33/tests/test_b.py"
+commit33 "test: red"
+echo 'x = 2' > "$SCR33/src/a.py"
+echo 'def test_c(): pass' > "$SCR33/tests/test_c.py"
+commit33 "feat: green, with a new test"
+gate "$R" --base main
+assert_eq "199 code and new tests after a test commit pass" "PASS|0" "$(json_field "$out" result)|$code"
+echo '# looser' >> "$SCR33/tests/test_b.py"
+commit33 "test(mutation): kill a mutant"
+gate "$R" --base main
+assert_eq "200 a test(scope): commit may change a test" "PASS" "$(json_field "$out" result)"
+echo '# weaker' >> "$SCR33/tests/test_b.py"
+commit33 "feat: make it pass"
+gate "$R" --base main
+assert_eq "201 another commit changing a test fails" "FAIL|1" "$(json_field "$out" result)|$code"
+assert_contains "202 the log names the commit and the test" "$LOG" '"feat: make it pass" changes the test tests/test_b.py'
+(cd "$SCR33" && git reset -q --hard HEAD~1 && git rm -q tests/test_a.py && git commit -q -m "refactor: tidy")
+gate "$R" --base main
+assert_contains "203 deleting a test fails" "$LOG" "changes the test tests/test_a.py"
+(cd "$SCR33" && git reset -q --hard HEAD~1 && git mv tests/test_b.py src/b.py && git commit -q -m "fix: move")
+gate "$R" --base main
+assert_contains "204 moving a test away fails" "$LOG" "changes the test tests/test_b.py"
+(cd "$SCR33" && git reset -q --hard HEAD~1)
+gate "$R" --base main
+assert_eq "205 the branch passes again without those commits" "PASS" "$(json_field "$out" result)"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"
