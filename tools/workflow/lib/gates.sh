@@ -159,9 +159,14 @@ gate_report() {
   path=$(tech_value "$tech" gates "$setting" "$key") || path=""
   if [ -z "$path" ]; then echo "set gates.${key}.${setting} in .tech-decisions.yml to the report CI makes" >> "$log"; return 1; fi
   case "$path" in /*|[A-Za-z]:*) GATE_REPORT="$path" ;; *) GATE_REPORT="$ROOT_DIR/$path" ;; esac
-  if [ ! -f "$GATE_REPORT" ]; then echo "$path does not exist; CI must make it before this step" >> "$log"; return 1; fi
-  if git -C "$ROOT_DIR" ls-files --error-unmatch -- "$GATE_REPORT" > /dev/null 2>&1; then
-    echo "$path is committed, so it may be stale; CI must make it" >> "$log"; return 1
+  gate_fresh "$GATE_REPORT" "$path" "$log"
+}
+
+# gate_fresh <file> <name in messages> <log>: the report exists and isn't in git.
+gate_fresh() {
+  if [ ! -f "$1" ]; then echo "$2 does not exist; CI must make it before this step" >> "$3"; return 1; fi
+  if git -C "$ROOT_DIR" ls-files --error-unmatch -- "$1" > /dev/null 2>&1; then
+    echo "$2 is committed, so it may be stale; CI must make it" >> "$3"; return 1
   fi
 }
 
@@ -184,25 +189,34 @@ gate_coverage() {
   awk -v a="$now" -v b="$then_" 'BEGIN { exit !(a + 0 >= b + 0) }' || { echo "coverage went down" >> "$log"; return 1; }
 }
 
-# One "<d|u|x|b><tab><file>" per mutant: detected, undetected, not counted, or a
-# result that means the report can't be trusted.
+# One "<d|u|x|b><tab><file>" per mutant of a cargo-mutants or Stryker report:
+# detected, undetected, not counted, or a result that means the report can't be
+# trusted. "f" means cargo-mutants' unmutated test run failed.
 gate_mutants() {
-  local engine="$1" report="$2"
-  if [ "$engine" = "cargo-mutants" ]; then
-    jq -r '
-      if (.outcomes | type) != "array" then error("no outcomes list") else . end
-      | .outcomes[] | select((.scenario | type) == "object")
-      | ({CaughtMutant: "d", Timeout: "d", MissedMutant: "u", Unviable: "x"}[.summary] // "b")
-        + "\t" + .scenario.Mutant.file' "$report"
-  else
-    jq -r '
-      if (.files | type) != "object" then error("no files map") else . end
-      | (.projectRoot // "") as $root
+  jq -r '
+    if (.outcomes | type) == "array" then
+      .outcomes[]
+      | if .scenario == "Baseline" then (select(.summary != "Success") | "f\t-")
+        elif (.scenario | type) == "object" then
+          ({CaughtMutant: "d", Timeout: "d", MissedMutant: "u", Unviable: "x"}[.summary] // "b")
+            + "\t" + .scenario.Mutant.file
+        else empty end
+    elif (.files | type) == "object" then
+      (.projectRoot // "") as $root
       | .files | to_entries[] | .key as $file | .value.mutants[]
       | ({Killed: "d", Timeout: "d", Survived: "u", NoCoverage: "u",
           CompileError: "x", RuntimeError: "x", Ignored: "x"}[.status] // "b")
-        + "\t" + (if ($file | test("^([/\\\\]|[A-Za-z]:)")) or $root == "" then $file else $root + "/" + $file end)' "$report"
-  fi | tr -d '\r' | tr '\\' '/'
+        + "\t" + (if ($file | test("^([/\\\\]|[A-Za-z]:)")) or $root == "" then $file else $root + "/" + $file end)
+    else error("neither an outcomes list nor a files map") end' "$1" | tr -d '\r' | tr '\\' '/'
+}
+
+# The file extensions an engine mutates, or nothing for an unknown engine.
+gate_extensions() {
+  case "$1" in
+    cargo-mutants) printf '%s' '\.rs$' ;;
+    stryker-net) printf '%s' '\.cs$' ;;
+    stryker-js) printf '%s' '\.([cm]?js|jsx|ts|tsx)$' ;;
+  esac
 }
 
 # The changed source file a report path means: the same path from the root, or
@@ -232,18 +246,24 @@ gate_class() {
   printf 'domain_logic'
 }
 
-# The mutation score of the changed source files meets the target of each class.
+# The mutation score of the changed source files meets the target of each class,
+# for every toolchain the repository uses.
 gate_mutation() {
-  local tech="$1" base="$2" log="$3" toolchain engine extensions path mutants kind file
-  local sources="" changed rows="" seen=$'\n' class target detected undetected bad=0 name
-  toolchain=$(resolve_toolchain "$ROOT_DIR" "$tech")
-  engine=$(tech_value "$tech" toolchains mutation_engine "$toolchain") || engine=""
-  case "$engine" in
-    cargo-mutants) extensions='\.rs$' ;;
-    stryker-net) extensions='\.cs$' ;;
-    stryker-js) extensions='\.([cm]?js|jsx|ts|tsx)$' ;;
-    *) echo "toolchains.${toolchain}.mutation_engine must be cargo-mutants, stryker-net or stryker-js" >> "$log"; return 1 ;;
-  esac
+  local tech="$1" base="$2" log="$3" toolchain engine engines=" " extensions path full mutants kind file
+  local sources all="" changed rows="" seen=$'\n' row class target detected undetected bad=0 name reports
+  local -a by_engine=()
+  while IFS=$'\t' read -r toolchain path; do
+    [ -n "$toolchain" ] || continue
+    engine=$(tech_value "$tech" toolchains mutation_engine "$toolchain") || engine=""
+    [ -n "$engine" ] || continue
+    if [ -z "$(gate_extensions "$engine")" ]; then
+      echo "toolchains.${toolchain}.mutation_engine must be cargo-mutants, stryker-net or stryker-js" >> "$log"; return 1
+    fi
+    [[ "$engines" == *" $engine "* ]] || engines+="$engine "
+  done <<< "$(repo_stacks "$ROOT_DIR" "$tech")"
+  if [ "$engines" = " " ]; then
+    echo "no toolchain has a mutation_engine; it must be cargo-mutants, stryker-net or stryker-js" >> "$log"; return 1
+  fi
   for name in safety_critical parser domain_logic api_boundary adapter; do
     if path=$(tech_raw "$tech" criticality "$name") && [ -z "$path" ]; then
       echo "write criticality.${name} as a list on one line" >> "$log"; return 1
@@ -252,46 +272,76 @@ gate_mutation() {
   gate_base "$base" "$log" || return 1
   changed=$(gate_changed_files 2>> "$log") || return 1
   load_test_globs "$ROOT_DIR" "$tech"
-  while IFS= read -r path; do
-    if [[ "$path" =~ $extensions ]] && [[ "$path" != *.d.ts ]] && [ -f "$ROOT_DIR/$path" ] && ! is_test "$path"; then
-      sources+="$path"$'\n'
-    fi
-  done <<< "$changed"
-  if [ -z "$sources" ]; then
+  for engine in $engines; do
+    extensions=$(gate_extensions "$engine")
+    sources=""
+    while IFS= read -r path; do
+      if [[ "$path" =~ $extensions ]] && [[ "$path" != *.d.ts ]] && [ -f "$ROOT_DIR/$path" ] && ! is_test "$path"; then
+        sources+="$path"$'\n'
+      fi
+    done <<< "$changed"
+    [ -n "$sources" ] || continue
+    by_engine+=("$engine"$'\n'"$sources")
+    all+="$sources"
+  done
+  if [ -z "$all" ]; then
     echo "NOTE  quality/mutation: no source file changed" >&2
     return 0
   fi
   if ! command -v jq > /dev/null 2>&1; then echo "quality/mutation needs jq" >> "$log"; return 1; fi
-  gate_report "$tech" mutation report "$log" || return 1
-  if ! mutants=$(gate_mutants "$engine" "$GATE_REPORT" 2>> "$log"); then
-    echo "the report can't be read as a $engine report" >> "$log"; return 1
+  reports=$(split_list "$(tech_raw "$tech" gates report mutation || true)")
+  if [ -z "$reports" ] || [ "$reports" = "null" ]; then
+    echo "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them on one line" >> "$log"; return 1
   fi
-  while IFS=$'\t' read -r kind path; do
-    [ -n "$kind" ] || continue
-    file=$(gate_match_file "$path" "$sources")
-    [ -n "$file" ] || continue
-    seen+="$file"$'\n'
-    if [ "$kind" = "b" ]; then echo "$file: a mutant has a result that isn't caught, missed or unviable" >> "$log"; bad=1; fi
-    rows+="$(gate_class "$file" "$tech") $kind"$'\n'
-  done <<< "$mutants"
-  if [ -z "$rows" ]; then
-    echo "the report has no mutant in any changed source file:" >> "$log"; printf '%s' "$sources" >> "$log"; return 1
-  fi
-  while IFS= read -r file; do
-    if [ -n "$file" ] && [[ "$seen" != *$'\n'"$file"$'\n'* ]]; then echo "note: no mutants in $file" >> "$log"; fi
-  done <<< "$sources"
-  for class in $(printf '%s' "$rows" | awk '{ print $1 }' | sort -u); do
-    detected=$(grep -cx "$class d" <<< "$rows" || true)
-    undetected=$(grep -cx "$class u" <<< "$rows" || true)
+  while IFS= read -r path; do
+    case "$path" in /*|[A-Za-z]:*) full="$path" ;; *) full="$ROOT_DIR/$path" ;; esac
+    if ! gate_fresh "$full" "$path" "$log"; then
+      # A language that didn't change needs no report; one that did fails below.
+      [ ! -f "$full" ] || bad=1
+      continue
+    fi
+    if ! mutants=$(gate_mutants "$full" 2>> "$log"); then
+      echo "$path can't be read as a cargo-mutants or Stryker report" >> "$log"; bad=1; continue
+    fi
+    while IFS=$'\t' read -r kind file; do
+      [ -n "$kind" ] || continue
+      if [ "$kind" = "f" ]; then
+        echo "$path: cargo-mutants' unmutated test run failed, so nothing was mutated" >> "$log"; bad=1; continue
+      fi
+      file=$(gate_match_file "$file" "$all")
+      [ -n "$file" ] || continue
+      seen+="$file"$'\n'
+      if [ "$kind" = "b" ]; then echo "$file: a mutant has a result that isn't caught, missed or unviable" >> "$log"; bad=1; fi
+      for row in "${by_engine[@]}"; do
+        engine="${row%%$'\n'*}"
+        [[ $'\n'"${row#*$'\n'}" != *$'\n'"$file"$'\n'* ]] || rows+="$engine $(gate_class "$file" "$tech") $kind"$'\n'
+      done
+    done <<< "$mutants"
+  done <<< "$reports"
+  for row in "${by_engine[@]}"; do
+    engine="${row%%$'\n'*}"
+    sources="${row#*$'\n'}"
+    if ! grep -q "^$engine " <<< "$rows"; then
+      echo "the $engine report has no mutant in any changed source file:" >> "$log"; printf '%s' "$sources" >> "$log"; bad=1
+      continue
+    fi
+    while IFS= read -r file; do
+      if [ -n "$file" ] && [[ "$seen" != *$'\n'"$file"$'\n'* ]]; then echo "note: no mutants in $file" >> "$log"; fi
+    done <<< "$sources"
+  done
+  while read -r engine class; do
+    [ -n "$engine" ] || continue
+    detected=$(grep -cx "$engine $class d" <<< "$rows" || true)
+    undetected=$(grep -cx "$engine $class u" <<< "$rows" || true)
     [ $((detected + undetected)) -gt 0 ] || continue
     target=$(tech_value "$tech" mutation_targets "$class" "$engine") || target=""
     if ! [[ "$target" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
       echo "set mutation_targets.${engine}.${class} to a number" >> "$log"; bad=1; continue
     fi
-    echo "$class: $detected of $((detected + undetected)) mutants detected, target ${target}%" >> "$log"
+    echo "$class: $detected of $((detected + undetected)) mutants detected, target ${target}% ($engine)" >> "$log"
     awk -v d="$detected" -v u="$undetected" -v t="$target" 'BEGIN { exit !(100 * d / (d + u) >= t) }' \
-      || { echo "$class is below its target" >> "$log"; bad=1; }
-  done
+      || { echo "$class is below its target ($engine)" >> "$log"; bad=1; }
+  done <<< "$(printf '%s' "$rows" | awk '{ print $1, $2 }' | LC_ALL=C sort -u)"
   return "$bad"
 }
 

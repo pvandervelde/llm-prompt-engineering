@@ -1310,9 +1310,12 @@ Assert-Contains "217 a report without the changed files fails" $r.Log "no mutant
 Set-CargoReport "src/a.rs Failure"
 $r = Invoke-Gate34 $mu @("--base", "main")
 Assert-Eq "218 an unknown mutant result fails" "FAIL" (Get-Result $r)
+'{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' | Set-Content "$scr34/out/mutation.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "218b a failed unmutated run is named" $r.Log "unmutated test run failed"
 '{"modules":[]}' | Set-Content "$scr34/out/mutation.json"
 $r = Invoke-Gate34 $mu @("--base", "main")
-Assert-Contains "219 a report of another shape fails" $r.Log "can't be read as a cargo-mutants report"
+Assert-Contains "219 a report of another shape fails" $r.Log "can't be read as a cargo-mutants or Stryker report"
 
 Set-MutationConfig "stryker-js"
 '{"files":{"src/a.js":{"mutants":[{"status":"Killed"},{"status":"NoCoverage"},{"status":"Ignored"}]}}}' | Set-Content "$scr34/out/mutation.json"
@@ -1326,6 +1329,30 @@ Assert-Contains "221 a surviving mutant under projectRoot counts" $r.Log "domain
 Set-MutationConfig "mystery"
 $r = Invoke-Gate34 $mu @("--base", "main")
 Assert-Contains "222 an unknown engine fails" $r.Log "mutation_engine must be"
+
+# Two stacks: Rust at the root and TypeScript in web/.
+Set-MutationConfig "cargo-mutants"
+Edit-File "$scr34/.tech-decisions.yml" '^    - if_exists: "\*\.nomatch\|nomatch\.txt"$' "    - if_exists: `"rs.manifest`"`n      toolchain: fake`n    - if_exists: `"js.manifest`"`n      toolchain: web`n    - if_exists: `"*.nomatch|nomatch.txt`""
+Edit-File "$scr34/.tech-decisions.yml" '^  fake:$' "  web:`n    mutation_engine: `"stryker-js`"`n  fake:"
+Edit-File "$scr34/.tech-decisions.yml" '^    report: out/mutation\.json$' "    report: [out/mutation.json, out/web.json]"
+Edit-File "$scr34/.tech-decisions.yml" '^mutation_targets:$' "mutation_targets:`n  stryker-js:`n    domain_logic: 50"
+New-Item -ItemType Directory -Path "$scr34/web" -Force | Out-Null
+"" | Set-Content "$scr34/rs.manifest"
+"" | Set-Content "$scr34/web/js.manifest"
+Remove-Item "$scr34/src/a.js"
+"x" | Set-Content "$scr34/web/b.ts"
+Set-CargoReport "src/a.rs CaughtMutant", "src/safety/s.rs CaughtMutant"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "222b a changed second language needs its own report" $r.Log "the stryker-js report has no mutant in any changed source file"
+'{"files":{"web/b.ts":{"mutants":[{"status":"Survived"}]}}}' | Set-Content "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "222c the second language is scored" $r.Log "domain_logic: 0 of 1 mutants detected, target 50% (stryker-js)"
+'{"files":{"web/b.ts":{"mutants":[{"status":"Killed"}]}}}' | Set-Content "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "222d both languages on target pass" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Remove-Item "$scr34/web/b.ts", "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "222e an unchanged language needs no report" "PASS" (Get-Result $r)
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

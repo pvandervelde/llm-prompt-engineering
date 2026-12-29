@@ -170,10 +170,18 @@ function Get-GateReport {
     $path = Get-TechValue -Path $TechFile -Block "gates" -Key $Setting -Sub $Key
     if (-not $path) { Add-Content $Log "set gates.$Key.$Setting in .tech-decisions.yml to the report CI makes"; return "" }
     $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($script:StepRoot, $path))
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { Add-Content $Log "$path does not exist; CI must make it before this step"; return "" }
-    git -C $script:StepRoot ls-files --error-unmatch -- $full 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { Add-Content $Log "$path is committed, so it may be stale; CI must make it"; return "" }
+    if (-not (Test-GateFresh -Full $full -Name $path -Log $Log)) { return "" }
     return $full
+}
+
+# The report exists and isn't in git.
+function Test-GateFresh {
+    param([string]$Full, [string]$Name, [string]$Log)
+    $ErrorActionPreference = "Continue"
+    if (-not (Test-Path -LiteralPath $Full -PathType Leaf)) { Add-Content $Log "$Name does not exist; CI must make it before this step"; return $false }
+    git -C $script:StepRoot ls-files --error-unmatch -- $Full 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { Add-Content $Log "$Name is committed, so it may be stale; CI must make it"; return $false }
+    return $true
 }
 
 # The line-rate of a Cobertura report, or "".
@@ -199,29 +207,33 @@ function Test-GateCoverage {
     return $true
 }
 
-# One record per mutant: kind is d (detected), u (undetected), x (not counted) or
-# b (a result that means the report can't be trusted). Throws if unreadable.
+# One record per mutant of a cargo-mutants or Stryker report: kind is d
+# (detected), u (undetected), x (not counted), b (a result that means the report
+# can't be trusted) or f (cargo-mutants' unmutated test run failed). Throws if
+# unreadable.
 function Get-GateMutants {
-    param([string]$Engine, [string]$Path)
+    param([string]$Path)
     $data = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    if ($Engine -ceq "cargo-mutants") {
+    if ($null -ne $data.PSObject.Properties["outcomes"]) {
         $kinds = @{ CaughtMutant = "d"; Timeout = "d"; MissedMutant = "u"; Unviable = "x" }
-        if ($null -eq $data.PSObject.Properties["outcomes"]) { throw "no outcomes list" }
         foreach ($o in @($data.outcomes)) {
-            if ($o.scenario -is [string]) { continue }
+            if ($o.scenario -is [string]) {
+                if ($o.scenario -ceq "Baseline" -and $o.summary -cne "Success") { @{ kind = "f"; path = "-" } }
+                continue
+            }
             $kind = $kinds["$($o.summary)"]; if (-not $kind) { $kind = "b" }
             @{ kind = $kind; path = "$($o.scenario.Mutant.file)".Replace('\', '/') }
         }
         return
     }
     $kinds = @{ Killed = "d"; Timeout = "d"; Survived = "u"; NoCoverage = "u"; CompileError = "x"; RuntimeError = "x"; Ignored = "x" }
-    if ($data.files -isnot [System.Management.Automation.PSCustomObject]) { throw "no files map" }
+    if ($data.files -isnot [System.Management.Automation.PSCustomObject]) { throw "neither an outcomes list nor a files map" }
     foreach ($file in $data.files.PSObject.Properties) {
-        $path = $file.Name
-        if ($path -notmatch '^([/\\]|[A-Za-z]:)' -and $data.projectRoot) { $path = "$($data.projectRoot)/$path" }
+        $name = $file.Name
+        if ($name -notmatch '^([/\\]|[A-Za-z]:)' -and $data.projectRoot) { $name = "$($data.projectRoot)/$name" }
         foreach ($m in @($file.Value.mutants | Where-Object { $_ })) {
             $kind = $kinds["$($m.status)"]; if (-not $kind) { $kind = "b" }
-            @{ kind = $kind; path = $path.Replace('\', '/') }
+            @{ kind = $kind; path = $name.Replace('\', '/') }
         }
     }
 }
@@ -253,13 +265,19 @@ function Get-GateClass {
     return "domain_logic"
 }
 
-# The mutation score of the changed source files meets the target of each class.
+# The mutation score of the changed source files meets the target of each class,
+# for every toolchain the repository uses.
 function Test-GateMutation {
     param([string]$TechFile, [string]$Base, [string]$Log)
-    $toolchain = Resolve-Toolchain -Root $script:StepRoot -Path $TechFile
-    $engine = Get-TechValue -Path $TechFile -Block "toolchains" -Key "mutation_engine" -Sub $toolchain
-    $extensions = @{ "cargo-mutants" = '\.rs$'; "stryker-net" = '\.cs$'; "stryker-js" = '\.([cm]?js|jsx|ts|tsx)$' }["$engine"]
-    if (-not $extensions) { Add-Content $Log "toolchains.$toolchain.mutation_engine must be cargo-mutants, stryker-net or stryker-js"; return $false }
+    $patterns = @{ "cargo-mutants" = '\.rs$'; "stryker-net" = '\.cs$'; "stryker-js" = '\.([cm]?js|jsx|ts|tsx)$' }
+    $engines = @()
+    foreach ($stack in @(Get-RepoStacks -Root $script:StepRoot -Path $TechFile)) {
+        $engine = Get-TechValue -Path $TechFile -Block "toolchains" -Key "mutation_engine" -Sub $stack.Toolchain
+        if (-not $engine) { continue }
+        if ($patterns.Keys -cnotcontains $engine) { Add-Content $Log "toolchains.$($stack.Toolchain).mutation_engine must be cargo-mutants, stryker-net or stryker-js"; return $false }
+        if ($engines -cnotcontains $engine) { $engines += $engine }
+    }
+    if ($engines.Count -eq 0) { Add-Content $Log "no toolchain has a mutation_engine; it must be cargo-mutants, stryker-net or stryker-js"; return $false }
     foreach ($name in @("safety_critical", "parser", "domain_logic", "api_boundary", "adapter")) {
         $raw = Get-TechRaw -Path $TechFile -Block "criticality" -Key $name
         if ($null -ne $raw -and -not $raw) { Add-Content $Log "write criticality.$name as a list on one line"; return $false }
@@ -267,38 +285,59 @@ function Test-GateMutation {
     $sha = Get-GateBase -Ref $Base -Log $Log
     if (-not $sha) { return $false }
     $globs = @(Get-TestGlobs -Root $script:StepRoot -Path $TechFile)
-    $sources = @(Get-GateChangedFiles $sha | Where-Object {
-            $_ -cmatch $extensions -and $_ -cnotmatch '\.d\.ts$' -and
-            (Test-Path -LiteralPath (Join-Path $script:StepRoot $_) -PathType Leaf) -and -not (Test-IsTest -Path $_ -Globs $globs)
-        } | Select-Object -Unique)
-    if ($sources.Count -eq 0) { Write-Note "NOTE  quality/mutation: no source file changed"; return $true }
-    $report = Get-GateReport -TechFile $TechFile -Key "mutation" -Setting "report" -Log $Log
-    if (-not $report) { return $false }
-    try { $mutants = @(Get-GateMutants -Engine $engine -Path $report) }
-    catch { Add-Content $Log "$($_.Exception.Message)`nthe report can't be read as a $engine report"; return $false }
+    $changed = @(Get-GateChangedFiles $sha)
+    $byEngine = [ordered]@{}; $all = @()
+    foreach ($engine in $engines) {
+        $sources = @($changed | Where-Object {
+                $_ -cmatch $patterns[$engine] -and $_ -cnotmatch '\.d\.ts$' -and
+                (Test-Path -LiteralPath (Join-Path $script:StepRoot $_) -PathType Leaf) -and -not (Test-IsTest -Path $_ -Globs $globs)
+            } | Select-Object -Unique)
+        if ($sources.Count -gt 0) { $byEngine[$engine] = $sources; $all += $sources }
+    }
+    if ($all.Count -eq 0) { Write-Note "NOTE  quality/mutation: no source file changed"; return $true }
+    $raw = Get-TechRaw -Path $TechFile -Block "gates" -Key "report" -Sub "mutation"
+    $reports = @(if ($null -ne $raw) { Split-InlineList $raw } )
+    $reports = @($reports | Where-Object { $_ -and $_ -cne "null" })
+    if ($reports.Count -eq 0) { Add-Content $Log "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them on one line"; return $false }
     $ok = $true; $seen = @{}; $counts = @{}
-    foreach ($m in $mutants) {
-        $file = Resolve-GateFile -Path $m.path -Sources $sources
-        if (-not $file) { continue }
-        $seen[$file] = $true
-        if ($m.kind -ceq "b") { Add-Content $Log "${file}: a mutant has a result that isn't caught, missed or unviable"; $ok = $false }
-        $class = Get-GateClass -Path $file -TechFile $TechFile
-        if (-not $counts.ContainsKey($class)) { $counts[$class] = @{ d = 0; u = 0; x = 0; b = 0 } }
-        $counts[$class][$m.kind]++
+    foreach ($path in $reports) {
+        $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($script:StepRoot, $path))
+        if (-not (Test-GateFresh -Full $full -Name $path -Log $Log)) {
+            # A language that didn't change needs no report; one that did fails below.
+            if (Test-Path -LiteralPath $full -PathType Leaf) { $ok = $false }
+            continue
+        }
+        try { $mutants = @(Get-GateMutants -Path $full) }
+        catch { Add-Content $Log "$($_.Exception.Message)`n$path can't be read as a cargo-mutants or Stryker report"; $ok = $false; continue }
+        foreach ($m in $mutants) {
+            if ($m.kind -ceq "f") { Add-Content $Log "${path}: cargo-mutants' unmutated test run failed, so nothing was mutated"; $ok = $false; continue }
+            $file = Resolve-GateFile -Path $m.path -Sources $all
+            if (-not $file) { continue }
+            $seen[$file] = $true
+            if ($m.kind -ceq "b") { Add-Content $Log "${file}: a mutant has a result that isn't caught, missed or unviable"; $ok = $false }
+            foreach ($engine in $byEngine.Keys) {
+                if ($byEngine[$engine] -cnotcontains $file) { continue }
+                $key = "$engine $(Get-GateClass -Path $file -TechFile $TechFile)"
+                if (-not $counts.ContainsKey($key)) { $counts[$key] = @{ d = 0; u = 0; x = 0; b = 0 } }
+                $counts[$key][$m.kind]++
+            }
+        }
     }
-    if ($counts.Count -eq 0) {
-        Add-Content $Log (@("the report has no mutant in any changed source file:") + $sources)
-        return $false
+    foreach ($engine in $byEngine.Keys) {
+        if (-not @($counts.Keys | Where-Object { $_.StartsWith("$engine ") })) {
+            Add-Content $Log (@("the $engine report has no mutant in any changed source file:") + $byEngine[$engine]); $ok = $false; continue
+        }
+        foreach ($file in $byEngine[$engine]) { if (-not $seen.ContainsKey($file)) { Add-Content $Log "note: no mutants in $file" } }
     }
-    foreach ($file in $sources) { if (-not $seen.ContainsKey($file)) { Add-Content $Log "note: no mutants in $file" } }
-    foreach ($class in @($counts.Keys | Sort-Object)) {
-        $d = $counts[$class].d; $total = $d + $counts[$class].u
+    foreach ($key in @($counts.Keys | Sort-Object)) {
+        $engine, $class = $key -split ' ', 2
+        $d = $counts[$key].d; $total = $d + $counts[$key].u
         if ($total -eq 0) { continue }
         $target = Get-TechValue -Path $TechFile -Block "mutation_targets" -Key $class -Sub $engine
         if ($target -notmatch '^[0-9]+(\.[0-9]+)?$') { Add-Content $Log "set mutation_targets.$engine.$class to a number"; $ok = $false; continue }
-        Add-Content $Log "${class}: $d of $total mutants detected, target $target%"
+        Add-Content $Log "${class}: $d of $total mutants detected, target $target% ($engine)"
         if (100 * $d / $total -lt [double]::Parse($target, [Globalization.CultureInfo]::InvariantCulture)) {
-            Add-Content $Log "$class is below its target"; $ok = $false
+            Add-Content $Log "$class is below its target ($engine)"; $ok = $false
         }
     }
     return $ok

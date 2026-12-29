@@ -115,7 +115,7 @@ gates:
     report: null        # Cobertura XML for this commit
     base_report: null   # Cobertura XML for the merge base
   mutation:
-    report: null        # cargo-mutants outcomes.json, or the Stryker JSON report
+    report: null        # cargo-mutants outcomes.json or Stryker JSON; [a, b] with two languages
 
 # Optional: which paths make up each module named in docs/spec/assertions.md.
 # spec/assertion-coverage skips a mapped module when none of its paths changed;

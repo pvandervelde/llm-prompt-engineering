@@ -345,13 +345,18 @@ write one. CI makes the base report by checking out the merge base (`git merge-b
 HEAD`) and running coverage there. Copy each report to a fixed path if the tool picks its own.
 
 **`quality/mutation`** reads `outcomes.json` from cargo-mutants, or the JSON report of Stryker.NET
-or StrykerJS (`reports/mutation/mutation.json` by default), by the toolchain's `mutation_engine`.
+or StrykerJS (`reports/mutation/mutation.json` by default).
 
+- It covers every toolchain the repository uses that has a `mutation_engine`. With more than one
+  language, list the reports on one line:
+  `report: [mutants.out/outcomes.json, web/reports/mutation/mutation.json]`. A language with no
+  changed source file needs no report; a changed one does.
 - It scores the source files that differ from the base, leaving out tests, and groups them by
   `criticality` (first match wins, else `domain_logic`). Each group must reach
   `mutation_targets.<engine>.<class>`. Timeouts count as detected; unviable and ignored mutants
   don't count.
-- It fails when no changed source file has a mutant in the report, or a mutant's result is unknown.
+- It fails when a changed language has no mutant in any of its changed files, when a mutant's result
+  is unknown, or when cargo-mutants' unmutated test run failed.
   A changed file without mutants is only noted when others have some, so check that CI mutates
   everything that changed.
 - When no source file changed, it passes without a report.

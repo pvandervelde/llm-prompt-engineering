@@ -1204,9 +1204,12 @@ assert_contains "217 a report without the changed files fails" "$LOG" "no mutant
 cargo_report "src/a.rs Failure"
 gate34 "$M" --base main
 assert_eq "218 an unknown mutant result fails" "FAIL" "$(json_field "$out" result)"
+printf '{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' > "$SCR34/out/mutation.json"
+gate34 "$M" --base main
+assert_contains "218b a failed unmutated run is named" "$LOG" "unmutated test run failed"
 echo '{"modules":[]}' > "$SCR34/out/mutation.json"
 gate34 "$M" --base main
-assert_contains "219 a report of another shape fails" "$LOG" "can't be read as a cargo-mutants report"
+assert_contains "219 a report of another shape fails" "$LOG" "can't be read as a cargo-mutants or Stryker report"
 
 mutation_config stryker-js
 printf '{"files":{"src/a.js":{"mutants":[{"status":"Killed"},{"status":"NoCoverage"},{"status":"Ignored"}]}}}' > "$SCR34/out/mutation.json"
@@ -1219,6 +1222,25 @@ assert_contains "221 a surviving mutant under projectRoot counts" "$LOG" "domain
 mutation_config mystery
 gate34 "$M" --base main
 assert_contains "222 an unknown engine fails" "$LOG" "mutation_engine must be"
+
+# Two stacks: Rust at the root and TypeScript in web/.
+mutation_config cargo-mutants
+sed -i 's|    - if_exists: "\*\.nomatch\|nomatch.txt"|    - if_exists: "rs.manifest"\n      toolchain: fake\n    - if_exists: "js.manifest"\n      toolchain: web\n    - if_exists: "*.nomatch\|nomatch.txt"|; s|^  fake:$|  web:\n    mutation_engine: "stryker-js"\n  fake:|; s|    report: out/mutation.json|    report: [out/mutation.json, out/web.json]|; s|^mutation_targets:$|mutation_targets:\n  stryker-js:\n    domain_logic: 50|' "$SCR34/.tech-decisions.yml"
+mkdir -p "$SCR34/web"
+touch "$SCR34/rs.manifest" "$SCR34/web/js.manifest"
+rm "$SCR34/src/a.js"; echo 'x' > "$SCR34/web/b.ts"
+cargo_report "src/a.rs CaughtMutant" "src/safety/s.rs CaughtMutant"
+gate34 "$M" --base main
+assert_contains "222b a changed second language needs its own report" "$LOG" "the stryker-js report has no mutant in any changed source file"
+printf '{"files":{"web/b.ts":{"mutants":[{"status":"Survived"}]}}}' > "$SCR34/out/web.json"
+gate34 "$M" --base main
+assert_contains "222c the second language is scored" "$LOG" "domain_logic: 0 of 1 mutants detected, target 50% (stryker-js)"
+printf '{"files":{"web/b.ts":{"mutants":[{"status":"Killed"}]}}}' > "$SCR34/out/web.json"
+gate34 "$M" --base main
+assert_eq "222d both languages on target pass" "PASS|0" "$(json_field "$out" result)|$code"
+rm "$SCR34/web/b.ts" "$SCR34/out/web.json"
+gate34 "$M" --base main
+assert_eq "222e an unchanged language needs no report" "PASS" "$(json_field "$out" result)"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
