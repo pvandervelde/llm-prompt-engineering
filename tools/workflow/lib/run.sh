@@ -63,6 +63,30 @@ split_list() {
   done < <(printf '%s\n' "$raw" | tr ',' '\n')
 }
 
+# toolchains.detect as "<globs><tab><toolchain>" lines, in order.
+detect_entries() {
+  awk '
+      { sub(/\r$/, "") }
+      /^[^ #]/ { inb = /^toolchains:/; ind = 0; next }
+      inb && /^  [^ #]/ { ind = /^  detect:/; next }
+      inb && ind && /- if_exists:/ { g = $0; sub(/^.*if_exists: */, "", g); gsub(/"/, "", g) }
+      inb && ind && /^ +toolchain:/ { t = $2; gsub(/"/, "", t); print g "\t" t }
+    ' "$1"
+}
+
+# repo_files <root> <config> <pattern>: files matching a glob, without those
+# toolchains.ignore leaves out of toolchain detection.
+repo_files() {
+  local root="$1" file="$2" raw glob specs=()
+  specs=(":(glob)$3")
+  if raw=$(tech_raw "$file" toolchains ignore); then
+    while IFS= read -r glob; do
+      [ -z "$glob" ] || specs+=(":(exclude,glob)$glob")
+    done < <(split_list "$raw")
+  fi
+  git -C "$root" -c core.quotePath=false ls-files -co --exclude-standard -- "${specs[@]}"
+}
+
 # First toolchains.detect entry with a matching file anywhere in the repo,
 # else toolchains.default. Empty if neither resolves.
 resolve_toolchain() {
@@ -71,20 +95,91 @@ resolve_toolchain() {
     while IFS=$'\t' read -r globs name; do
       while IFS= read -r glob; do
         [ -n "$glob" ] || continue
-        if [ -n "$(git -C "$root" ls-files -co --exclude-standard -- ":(glob)**/${glob}" | sed -n 1p)" ]; then
+        if [ -n "$(repo_files "$root" "$file" "**/${glob}" | sed -n 1p)" ]; then
           printf '%s' "$name"
           return 0
         fi
       done < <(printf '%s\n' "$globs" | tr '|' '\n')
-    done < <(awk '
-      { sub(/\r$/, "") }
-      /^[^ #]/ { inb = /^toolchains:/; ind = 0; next }
-      inb && /^  [^ #]/ { ind = /^  detect:/; next }
-      inb && ind && /- if_exists:/ { g = $0; sub(/^.*if_exists: */, "", g); gsub(/"/, "", g) }
-      inb && ind && /^ +toolchain:/ { t = $2; gsub(/"/, "", t); print g "\t" t }
-    ' "$file")
+    done < <(detect_entries "$file")
   fi
   tech_value "$file" toolchains default || true
+}
+
+# A folder such as "[id]" must not be read as a pattern.
+glob_escape() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
+
+# The toolchain whose manifest sits directly in <dir> ("" for the root).
+directory_toolchain() {
+  local root="$1" file="$2" dir="$3" globs name glob prefix=""
+  [ -z "$dir" ] || prefix="$(glob_escape "$dir")/"
+  while IFS=$'\t' read -r globs name; do
+    while IFS= read -r glob; do
+      [ -n "$glob" ] || continue
+      if [ -n "$(repo_files "$root" "$file" "${prefix}${glob}" | sed -n 1p)" ]; then
+        printf '%s' "$name"
+        return 0
+      fi
+    done < <(printf '%s\n' "$globs" | tr '|' '\n')
+  done < <(detect_entries "$file")
+  return 1
+}
+
+# "<toolchain><tab><directory>" for one path from the root: the manifest in the
+# nearest folder at or above it wins, so each part of a mixed repository gets its
+# own stack. Without one, the repository's toolchain. The path need not exist yet.
+path_toolchain() {
+  local root="$1" file="$2" path="${3%/}" dir name
+  dir="$path"
+  [ -d "$root/$path" ] || { dir="${path%/*}"; [ "$dir" != "$path" ] || dir=""; }
+  [ "$dir" != "." ] || dir=""
+  if [ -f "$file" ]; then
+    while :; do
+      if name=$(directory_toolchain "$root" "$file" "$dir"); then
+        printf '%s\t%s\n' "$name" "${dir:-.}"
+        return 0
+      fi
+      [ -n "$dir" ] || break
+      case "$dir" in */*) dir="${dir%/*}" ;; *) dir="" ;; esac
+    done
+  fi
+  printf '%s\t.\n' "$(resolve_toolchain "$root" "$file")"
+}
+
+# What check, run and the hooks cover, as "<toolchain><tab><folder>" lines. A
+# repository with one toolchain is checked from its root. With several, each is
+# checked in the topmost folders that hold its manifest. Empty if none resolves.
+repo_stacks() {
+  local root="$1" file="$2" globs name glob dir found="" stacks="" kept kept_dir covered
+  if [ -f "$file" ]; then
+    # "<folder><tab><toolchain>". The first detect entry wins a folder, and C
+    # order puts "." and every parent before the folders inside it.
+    found=$(while IFS=$'\t' read -r globs name; do
+      while IFS= read -r glob; do
+        [ -z "$glob" ] || repo_files "$root" "$file" "**/${glob}" \
+          | sed -e '/\//!s/.*/./' -e 's#/[^/]*$##' -e "s/\$/"$'\t'"${name}/"
+      done < <(printf '%s\n' "$globs" | tr '|' '\n')
+    done < <(detect_entries "$file") | awk -F'\t' '!seen[$1]++' | LC_ALL=C sort -t $'\t' -k1,1)
+  fi
+  while IFS=$'\t' read -r dir name; do
+    [ -n "$dir" ] && [ -d "$root/$dir" ] || continue
+    covered=0
+    while IFS=$'\t' read -r kept kept_dir; do
+      [ "$kept" != "$name" ] || { [ "$kept_dir" != "." ] && [[ "$dir" != "$kept_dir"/* ]]; } || covered=1
+    done <<< "$stacks"
+    [ "$covered" -eq 1 ] || stacks+="${stacks:+$'\n'}${name}"$'\t'"${dir}"
+  done <<< "$found"
+
+  if [ -n "$stacks" ] && [ "$(cut -f1 <<< "$stacks" | sort -u | grep -c .)" -gt 1 ]; then
+    printf '%s\n' "$stacks"
+    return 0
+  fi
+  name=$(resolve_toolchain "$root" "$file")
+  [ -z "$name" ] || printf '%s\t.\n' "$name"
+}
+
+# The toolchains in repo_stacks output, comma separated.
+stack_toolchains() {
+  [ -z "$1" ] || cut -f1 <<< "$1" | awk '!seen[$0]++' | paste -sd, -
 }
 
 # ---- step execution --------------------------------------------------------
@@ -105,9 +200,9 @@ step_record() {
   fi
 }
 
-# step_command <name> <command> <timeout seconds, 0 for none>
+# step_command <name> <command> <timeout seconds, 0 for none> [folder]
 step_command() {
-  local name="$1" cmd="$2" limit="$3" rc=0 log="$STEP_LOG_DIR/$1.log"
+  local name="$1" cmd="$2" limit="$3" dir="${4:-.}" rc=0 log="$STEP_LOG_DIR/$1.log"
   local wrap=()
   if [ "$limit" -gt 0 ]; then
     if command -v timeout >/dev/null 2>&1; then
@@ -117,7 +212,8 @@ step_command() {
     fi
   fi
   printf '$ %s\n' "$cmd" > "$log"
-  (cd "$ROOT_DIR" && ${wrap[@]+"${wrap[@]}"} bash -c "$cmd") < /dev/null >> "$log" 2>&1 || rc=$?
+  [ "$dir" = "." ] || echo "(in $dir)" >> "$log"
+  (cd "$ROOT_DIR/$dir" && ${wrap[@]+"${wrap[@]}"} bash -c "$cmd") < /dev/null >> "$log" 2>&1 || rc=$?
   case "$rc" in 124|137|142) echo "stopped: exceeded ${limit}s, or was killed" >> "$log" ;; esac
   step_record "$name" "$rc"
 }
@@ -332,22 +428,33 @@ assumed_json() {
 
 # ---- commands --------------------------------------------------------------
 
-# Runs each named check except `stubs`, which the callers handle.
+# Runs each named check except `stubs`, which the callers handle, once for every
+# stack in <stacks> (repo_stacks output).
 run_checks() {
-  local file="$1" toolchain="$2" names="$3" name cmd
-  while IFS= read -r name; do
-    [ "$name" != "stubs" ] || continue
-    if [ -z "$toolchain" ]; then
-      step_fail "$name" "no toolchain resolved; set toolchains.detect or toolchains.default in .tech-decisions.yml"
-      continue
-    fi
-    cmd=$(tech_value "$file" toolchains "$name" "$toolchain") || cmd=""
-    if [ -z "$cmd" ]; then
-      step_fail "$name" "toolchains.${toolchain}.${name} has no command; set one, or remove ${name} from the checks list"
-    else
-      step_command "$name" "$cmd" 0
-    fi
-  done <<< "$names"
+  local file="$1" stacks="$2" names="$3" name cmd toolchain dir step many=0
+  if [ -z "$stacks" ]; then
+    while IFS= read -r name; do
+      [ "$name" = "stubs" ] || step_fail "$name" "no toolchain resolved; set toolchains.detect or toolchains.default in .tech-decisions.yml"
+    done <<< "$names"
+    return 0
+  fi
+  [[ "$stacks" != *$'\n'* ]] || many=1
+  while IFS=$'\t' read -r toolchain dir; do
+    while IFS= read -r name; do
+      [ "$name" != "stubs" ] || continue
+      step="$name"
+      if [ "$many" -eq 1 ]; then
+        step="$name-$toolchain"
+        [ "$dir" = "." ] || step+="-${dir//[^A-Za-z0-9._-]/-}"
+      fi
+      cmd=$(tech_value "$file" toolchains "$name" "$toolchain") || cmd=""
+      if [ -z "$cmd" ]; then
+        step_fail "$step" "toolchains.${toolchain}.${name} has no command; set one, or remove ${name} from the checks list"
+      else
+        step_command "$step" "$cmd" 0 "$dir"
+      fi
+    done <<< "$names"
+  done <<< "$stacks"
 }
 
 # Prints the check names for fast|full, one per line.
@@ -377,20 +484,20 @@ cmd_check() {
       *) die "check: unknown argument $1" ;;
     esac
   done
-  local root file names toolchain
+  local root file names stacks
   root="$(repo_root)"
   file="$root/.tech-decisions.yml"
   names=$(check_names "$file" "$mode")
   require_check_names "$names" "$mode"
-  toolchain=$(resolve_toolchain "$root" "$file")
+  stacks=$(repo_stacks "$root" "$file")
   steps_begin "$root" check
-  run_checks "$file" "$toolchain" "$names"
+  run_checks "$file" "$stacks" "$names"
   if grep -qx stubs <<< "$names"; then step_stubs "$file" "" 0; fi
 
   local result="PASS"
   [ "${#STEP_FAILED[@]}" -eq 0 ] || result="FAIL"
   printf '{"result":"%s","mode":"%s","toolchain":"%s","steps":%s,"failed":%s,"logs":".llm/check"}\n' \
-    "$result" "$mode" "$(json_escape "$toolchain")" "$STEP_TOTAL" "$(failed_json)"
+    "$result" "$mode" "$(json_escape "$(stack_toolchains "$stacks")")" "$STEP_TOTAL" "$(failed_json)"
   [ "$result" = "PASS" ]
 }
 
@@ -474,7 +581,7 @@ cmd_run() {
   names=$(check_names "$file" full)
   require_check_names "$names" full
   steps_begin "$root" run
-  run_checks "$file" "$(resolve_toolchain "$root" "$file")" "$names"
+  run_checks "$file" "$(repo_stacks "$root" "$file")" "$names"
   step_stubs "$file" "$task" "$release"
   step_claims "$task"
   step_controls "$task" "$release"

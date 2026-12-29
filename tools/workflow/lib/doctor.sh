@@ -47,23 +47,25 @@ doctor_pipeline() {
 }
 
 doctor_checks() {
-  local file="$1/.tech-decisions.yml" toolchain mode names name cmd bad=0
+  local file="$1/.tech-decisions.yml" toolchains toolchain mode names name cmd bad=0
   if [ ! -f "$file" ]; then doctor_report FAIL checks ".tech-decisions.yml is missing; run bootstrap-ai-repo init"; return 0; fi
-  toolchain=$(resolve_toolchain "$1" "$file")
+  toolchains=$(stack_toolchains "$(repo_stacks "$1" "$file")")
   for mode in fast full; do
     names=$(check_names "$file" "$mode")
     [ -n "$names" ] || { doctor_report FAIL checks "checks.$mode is empty"; bad=1; }
     while IFS= read -r name; do
       if [ -z "$name" ] || [ "$name" = "stubs" ]; then continue; fi
-      if [ -z "$toolchain" ]; then
+      if [ -z "$toolchains" ]; then
         doctor_report FAIL checks "no toolchain found; set toolchains.detect or toolchains.default in .tech-decisions.yml"
         return 0
       fi
-      cmd=$(tech_value "$file" toolchains "$name" "$toolchain") || cmd=""
-      [ -n "$cmd" ] || { doctor_report FAIL checks "checks.$mode lists $name, but toolchains.$toolchain.$name has no command"; bad=1; }
+      for toolchain in ${toolchains//,/ }; do
+        cmd=$(tech_value "$file" toolchains "$name" "$toolchain") || cmd=""
+        [ -n "$cmd" ] || { doctor_report FAIL checks "checks.$mode lists $name, but toolchains.$toolchain.$name has no command"; bad=1; }
+      done
     done <<< "$names"
   done
-  [ "$bad" -eq 1 ] || doctor_report OK checks "every check has a command (toolchain: $toolchain)"
+  [ "$bad" -eq 1 ] || doctor_report OK checks "every check has a command (toolchain: $toolchains)"
 }
 
 doctor_run() {

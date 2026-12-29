@@ -130,6 +130,7 @@ criticality: domain_logic
 specRefs: ["docs/spec/interfaces/auth-operations.md"]
 status: ready
 domain: backend
+paths: ["src/auth/"]
 externalRefs: ["EXT-0001"]
 demo: "./scripts/demo/sign-in.sh"
 ```
@@ -141,6 +142,10 @@ demo: "./scripts/demo/sign-in.sh"
   - [ ] 1.2 Subtask
   - [ ] 1.3 Verify <component> is integrated into the system
 ````
+
+`paths` lists the source files or folders the task creates or changes, from the repository
+root. They need not exist yet. In a repository with more than one stack they decide which
+build, test and lint commands the agents get.
 
 ### 5. Task Sequencing
 

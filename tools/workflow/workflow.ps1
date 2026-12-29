@@ -694,6 +694,60 @@ function Invoke-Classify {
 # Extracts fenced ```yaml blocks from docs/spec/assertions.md, filters by
 # module (exact match) and, for security-sensitive agents, by the
 # "security" tag.
+# The inline `paths:` list of one task record in .llm/tasks.md.
+function Get-TaskPaths {
+    param([string]$File, [string]$Task)
+    $inBlock = $false; $id = ""; $paths = ""
+    foreach ($line in (Get-Content $File)) {
+        if ($line -cmatch '^```yaml$') { $inBlock = $true; $id = ""; $paths = ""; continue }
+        if ($line -cmatch '^```$') {
+            if ($inBlock -and $id -ceq $Task) { return Split-InlineList $paths }
+            $inBlock = $false; continue
+        }
+        if (-not $inBlock) { continue }
+        if ($line -cmatch '^id: *(.*)$') { $id = $Matches[1].Trim('"') }
+        elseif ($line -cmatch '^paths: *(.*)$') { $paths = $Matches[1] }
+    }
+}
+
+# Which toolchain each part of a task needs.
+function Invoke-Toolchain {
+    param([string[]]$ArgList)
+    $task = ""; $paths = @()
+    for ($i = 0; $i -lt $ArgList.Count; $i += 2) {
+        switch ($ArgList[$i]) {
+            "--task" { $task = $ArgList[$i + 1] }
+            "--path" { $paths += $ArgList[$i + 1] }
+            default { Fail "toolchain: unknown argument $($ArgList[$i])" }
+        }
+    }
+
+    $root = Get-RepoRoot
+    $file = Join-Path $root ".tech-decisions.yml"
+    $tasksFile = Join-Path $root ".llm/tasks.md"
+    if ($task -and (Test-Path $tasksFile)) { $paths += @(Get-TaskPaths -File $tasksFile -Task $task) }
+    $paths = @($paths | Where-Object { $_ } | ForEach-Object { $_ -replace '^\./', '' })
+
+    if ($paths.Count -eq 0) {
+        $only = [ordered]@{ toolchain = [string](Resolve-Toolchain -Root $root -Path $file); directories = @("."); paths = @() }
+        ([ordered]@{ toolchains = @($only); reason = "no-paths" }) | ConvertTo-Json -Compress -Depth 4
+        return
+    }
+
+    $found = [ordered]@{}
+    foreach ($p in $paths) {
+        $hit = Resolve-PathToolchain -Root $root -Path $file -Target $p
+        $name = [string]$hit.Name
+        if (-not $found.Contains($name)) { $found[$name] = @{ Directories = @(); Paths = @() } }
+        if ($found[$name].Directories -cnotcontains $hit.Directory) { $found[$name].Directories += $hit.Directory }
+        $found[$name].Paths += $p
+    }
+    $list = @($found.Keys | ForEach-Object {
+        [ordered]@{ toolchain = $_; directories = @($found[$_].Directories); paths = @($found[$_].Paths) }
+    })
+    ([ordered]@{ toolchains = $list }) | ConvertTo-Json -Compress -Depth 4
+}
+
 function Invoke-Context {
     param([string[]]$ArgList)
     $agent = ""; $task = ""; $module = ""
@@ -880,6 +934,7 @@ try {
         "doctor" { Invoke-Doctor -ArgList $Rest }
         "complete" { Invoke-Complete -ArgList $Rest }
         "classify" { Invoke-Classify -ArgList $Rest }
+        "toolchain" { Invoke-Toolchain -ArgList $Rest }
         "context" { Invoke-Context -ArgList $Rest }
         "tasks" {
             if ($Rest.Count -lt 1 -or $Rest[0] -ne "next") { Fail "tasks: usage: workflow.ps1 tasks next" }

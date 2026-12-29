@@ -13,6 +13,10 @@ languages: []
 toolchains:
   default: null
 
+  # Manifests to leave out of detection, as globs from the root. With more than
+  # one stack, check, run and the hooks cover each of them.
+  ignore: []   # e.g. ["package.json", "tests/fixtures/**"]
+
   detect:
     - if_exists: "Cargo.toml"
       toolchain: rust
