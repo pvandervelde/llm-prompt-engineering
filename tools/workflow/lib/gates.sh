@@ -112,12 +112,15 @@ gate_assertion_coverage() {
 # Every ASSERT-NNNN a test file names exists and is active. Only four digits or
 # more count, so a helper such as assert_200() isn't read as an assertion.
 gate_traceability() {
-  local tech="$1" log="$2" spec="$ROOT_DIR/docs/spec/assertions.md" known=" " retired=" " id module status number bad=0
+  local tech="$1" log="$2" spec="$ROOT_DIR/docs/spec/assertions.md" known=" " retired=" " records id module status number bad=0
   if [ ! -f "$spec" ]; then echo "docs/spec/assertions.md is missing" >> "$log"; return 1; fi
+  records=$(gate_assertions "$spec")
+  # With nothing to trace to, a pass would mean nothing.
+  if [ -z "$records" ]; then echo "docs/spec/assertions.md has no assertions" >> "$log"; return 1; fi
   while IFS=$'\x01' read -r id module status; do
     [ -n "$id" ] || continue
     if [ "$status" = "deprecated" ]; then retired+="${id#ASSERT-} "; else known+="${id#ASSERT-} "; fi
-  done <<< "$(gate_assertions "$spec")"
+  done <<< "$records"
   for number in $(gate_tested_ids "$tech"); do
     [ "${#number}" -ge 4 ] || continue
     if [[ "$retired" == *" $number "* ]]; then echo "ASSERT-$number: named by a test, but deprecated" >> "$log"; bad=1

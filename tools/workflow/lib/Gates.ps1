@@ -122,8 +122,11 @@ function Test-GateTraceability {
     param([string]$TechFile, [string]$Log)
     $spec = Join-Path $script:StepRoot "docs/spec/assertions.md"
     if (-not (Test-Path $spec -PathType Leaf)) { Add-Content $Log "docs/spec/assertions.md is missing"; return $false }
+    $records = @(Get-GateAssertions $spec)
+    # With nothing to trace to, a pass would mean nothing.
+    if ($records.Count -eq 0) { Add-Content $Log "docs/spec/assertions.md has no assertions"; return $false }
     $known = @{}; $retired = @{}
-    foreach ($a in @(Get-GateAssertions $spec)) {
+    foreach ($a in $records) {
         if ($a.status -ceq "deprecated") { $retired[$a.id.Substring(7)] = $true } else { $known[$a.id.Substring(7)] = $true }
     }
     $ok = $true

@@ -281,7 +281,7 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 | Gate | Fails when |
 |---|---|
 | `spec/assertion-coverage` | An active assertion in `docs/spec/assertions.md` is named by no test |
-| `spec/traceability` | A test names an assertion that doesn't exist or is deprecated |
+| `spec/traceability` | A test names an assertion that doesn't exist or is deprecated, or there are no assertions to check against |
 | `test/red-green-integrity` | A commit other than a `test:` commit changes or deletes an existing test |
 
 **`spec/assertion-coverage`**

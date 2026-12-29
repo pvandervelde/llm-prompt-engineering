@@ -1187,6 +1187,9 @@ $t = "spec/traceability"; $rg = "test/red-green-integrity"
 $r = Invoke-Gate33 $t
 Assert-Eq "194 traceability fails without assertions.md" "FAIL" (Get-Result $r)
 New-Item -ItemType Directory -Path "$scr33/tests", "$scr33/src" -Force | Out-Null
+"**Assertion RCA-001: another format**" | Set-Content "$scr33/docs/spec/assertions.md"
+$r = Invoke-Gate33 $t
+Assert-Contains "194b traceability fails when no assertion can be read" $r.Log "has no assertions"
 $fence = '```'
 "${fence}yaml`nid: ASSERT-0001`n$fence`n${fence}yaml`nid: ASSERT-0002`nstatus: deprecated`n$fence" | Set-Content "$scr33/docs/spec/assertions.md"
 "def test_assert_0001(): assert_200(r)" | Set-Content "$scr33/tests/test_a.py"
