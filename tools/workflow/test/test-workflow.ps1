@@ -1236,6 +1236,125 @@ $r = Invoke-Gate33 $rg @("--base", "main")
 Assert-Eq "205 the branch passes again without those commits" "PASS" (Get-Result $r)
 
 Write-Host ""
+Write-Host "Tier 17 - coverage ratchet and mutation"
+$scr34 = Join-Path $env:TEMP "wf-ps-t34-$(Get-Random)"
+New-Scratch $scr34
+function Invoke-Gate34([string]$Name, [string[]]$Extra = @()) {
+    $r = Invoke-Wf $scr34 (@("check", "--only", $Name) + $Extra)
+    $log = "$scr34/.llm/check/$($Name.Replace('/', '-')).log"
+    $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+    $r | Add-Member -NotePropertyName Log -NotePropertyValue "$text" -PassThru
+}
+$c = "quality/coverage-ratchet"; $mu = "quality/mutation"
+function Set-Cov([string]$File, [string]$Rate) {
+    "<?xml version=`"1.0`"?>`n<coverage`n  line-rate=`"$Rate`" version=`"1`">`n<packages/></coverage>" | Set-Content "$scr34/$File"
+}
+New-Item -ItemType Directory -Path "$scr34/out", "$scr34/src/safety" -Force | Out-Null
+"out/" | Set-Content "$scr34/.gitignore"
+$r = Invoke-Gate34 $c
+Assert-Contains "206 coverage without settings fails" $r.Log "set gates.coverage.report"
+Add-Content "$scr34/.tech-decisions.yml" "gates:`n  coverage:`n    report: out/head.xml`n    base_report: out/base.xml"
+Set-Cov "out/head.xml" "0.80"
+$r = Invoke-Gate34 $c
+Assert-Contains "207 a missing base report fails" $r.Log "out/base.xml does not exist"
+Set-Cov "out/base.xml" "0.80"
+$r = Invoke-Gate34 $c
+Assert-Eq "208 equal coverage passes" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Set-Cov "out/head.xml" "0.7999"
+$r = Invoke-Gate34 $c
+Assert-Contains "209 lower coverage fails" $r.Log "coverage went down"
+"<nothing/>" | Set-Content "$scr34/out/head.xml"
+$r = Invoke-Gate34 $c
+Assert-Contains "210 an unreadable report fails" $r.Log "no line-rate found"
+Set-Cov "out/head.xml" "0.9"
+git -C $scr34 add -f out/head.xml
+git -C $scr34 commit -q -m report
+$r = Invoke-Gate34 $c
+Assert-Contains "211 a committed report fails" $r.Log "is committed"
+git -C $scr34 rm -q --cached out/head.xml
+git -C $scr34 commit -q -m unreport
+
+function Set-MutationConfig([string]$Engine) {
+    Set-GoodConfig $scr34
+    Edit-File "$scr34/.tech-decisions.yml" '^  fake:$' "  fake:`n    mutation_engine: `"$Engine`""
+    Add-Content "$scr34/.tech-decisions.yml" "gates:`n  mutation:`n    report: out/mutation.json`nmutation_targets:`n  ${Engine}:`n    safety_critical: 90`n    domain_logic: 50`ncriticality:`n  safety_critical: [`"src/safety/**`"]`n  domain_logic: []"
+}
+function Set-CargoReport([string[]]$Items) {
+    $list = @('{"scenario":"Baseline","summary":"Success"}')
+    foreach ($item in $Items) {
+        $file, $summary = $item -split ' '
+        $list += "{`"scenario`":{`"Mutant`":{`"file`":`"$file`"}},`"summary`":`"$summary`"}"
+    }
+    "{`"outcomes`":[$($list -join ',')]}" | Set-Content "$scr34/out/mutation.json"
+}
+Set-MutationConfig "cargo-mutants"
+git -C $scr34 add -A
+git -C $scr34 commit -q -m config
+git -C $scr34 switch -q -c feature
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "212 no changed source file passes without a report" "PASS" (Get-Result $r)
+"fn a() {}" | Set-Content "$scr34/src/a.rs"
+"fn s() {}" | Set-Content "$scr34/src/safety/s.rs"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "213 changed source without a report fails" $r.Log "out/mutation.json does not exist"
+Set-CargoReport "src/a.rs CaughtMutant", "src/a.rs MissedMutant", "src/a.rs Unviable", "src/safety/s.rs Timeout"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "214 scores on target pass" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Assert-Contains "215 the log has a score per class" $r.Log "domain_logic: 1 of 2 mutants detected, target 50%"
+Set-CargoReport "src/a.rs CaughtMutant", "src/safety/s.rs CaughtMutant", "src/safety/s.rs MissedMutant"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "216 a class below its target fails" $r.Log "safety_critical is below its target"
+Set-CargoReport "src/other.rs CaughtMutant"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "217 a report without the changed files fails" $r.Log "no mutant in any changed source file"
+Set-CargoReport "src/a.rs Failure"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "218 an unknown mutant result fails" "FAIL" (Get-Result $r)
+'{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' | Set-Content "$scr34/out/mutation.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "218b a failed unmutated run is named" $r.Log "unmutated test run failed"
+'{"modules":[]}' | Set-Content "$scr34/out/mutation.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "219 a report of another shape fails" $r.Log "can't be read as a cargo-mutants or Stryker report"
+
+Set-MutationConfig "stryker-js"
+'{"files":{"src/a.js":{"mutants":[{"status":"Killed"},{"status":"NoCoverage"},{"status":"Ignored"}]}}}' | Set-Content "$scr34/out/mutation.json"
+"x" | Set-Content "$scr34/src/a.js"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "220 a Stryker report on target passes" "PASS" (Get-Result $r)
+$projectRoot = "$(git -C $scr34 rev-parse --show-toplevel)"
+"{`"projectRoot`":`"$projectRoot`",`"files`":{`"src/a.js`":{`"mutants`":[{`"status`":`"Survived`"}]}}}" | Set-Content "$scr34/out/mutation.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "221 a surviving mutant under projectRoot counts" $r.Log "domain_logic is below its target"
+Set-MutationConfig "mystery"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "222 an unknown engine fails" $r.Log "mutation_engine must be"
+
+# Two stacks: Rust at the root and TypeScript in web/.
+Set-MutationConfig "cargo-mutants"
+Edit-File "$scr34/.tech-decisions.yml" '^    - if_exists: "\*\.nomatch\|nomatch\.txt"$' "    - if_exists: `"rs.manifest`"`n      toolchain: fake`n    - if_exists: `"js.manifest`"`n      toolchain: web`n    - if_exists: `"*.nomatch|nomatch.txt`""
+Edit-File "$scr34/.tech-decisions.yml" '^  fake:$' "  web:`n    mutation_engine: `"stryker-js`"`n  fake:"
+Edit-File "$scr34/.tech-decisions.yml" '^    report: out/mutation\.json$' "    report: [out/mutation.json, out/web.json]"
+Edit-File "$scr34/.tech-decisions.yml" '^mutation_targets:$' "mutation_targets:`n  stryker-js:`n    domain_logic: 50"
+New-Item -ItemType Directory -Path "$scr34/web" -Force | Out-Null
+"" | Set-Content "$scr34/rs.manifest"
+"" | Set-Content "$scr34/web/js.manifest"
+Remove-Item "$scr34/src/a.js"
+"x" | Set-Content "$scr34/web/b.ts"
+Set-CargoReport "src/a.rs CaughtMutant", "src/safety/s.rs CaughtMutant"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "222b a changed second language needs its own report" $r.Log "the stryker-js report has no mutant in any changed source file"
+'{"files":{"web/b.ts":{"mutants":[{"status":"Survived"}]}}}' | Set-Content "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "222c the second language is scored" $r.Log "domain_logic: 0 of 1 mutants detected, target 50% (stryker-js)"
+'{"files":{"web/b.ts":{"mutants":[{"status":"Killed"}]}}}' | Set-Content "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "222d both languages on target pass" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Remove-Item "$scr34/web/b.ts", "$scr34/out/web.json"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Eq "222e an unchanged language needs no report" "PASS" (Get-Result $r)
+
+Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="
 if ($script:FailCount -gt 0) {
     Write-Host "Failed scenarios:"

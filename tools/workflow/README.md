@@ -283,6 +283,8 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 | `spec/assertion-coverage` | An active assertion in `docs/spec/assertions.md` is named by no test |
 | `spec/traceability` | A test names an assertion that doesn't exist or is deprecated, or there are no assertions to check against |
 | `test/red-green-integrity` | A commit other than a `test:` commit changes or deletes an existing test |
+| `quality/coverage-ratchet` | Line coverage is lower than at the merge base |
+| `quality/mutation` | The mutation score of the changed source files is below a target |
 
 **`spec/assertion-coverage`**
 
@@ -324,6 +326,41 @@ always needs a base and full history. Its limits:
 - Merge commits are not looked at, so a change made while resolving a conflict passes.
 - Any file in a test folder counts, so a bot that updates one there needs a `test:` subject.
 - Rust tests inside source files are not protected unless `test_paths` includes those files.
+
+**Quality gates** read reports that your CI job makes; the engine doesn't run the tools. A missing
+report fails, and so does one that is committed, because it may be stale.
+
+```yaml
+gates:
+  coverage:
+    report: coverage/head.xml
+    base_report: coverage/base.xml
+  mutation:
+    report: mutants.out/outcomes.json
+```
+
+**`quality/coverage-ratchet`** compares the `line-rate` of two Cobertura reports: `cargo llvm-cov
+--cobertura`, `dotnet test --collect:'XPlat Code Coverage'` and Vitest's `cobertura` reporter all
+write one. CI makes the base report by checking out the merge base (`git merge-base origin/main
+HEAD`) and running coverage there. Copy each report to a fixed path if the tool picks its own.
+
+**`quality/mutation`** reads `outcomes.json` from cargo-mutants, or the JSON report of Stryker.NET
+or StrykerJS (`reports/mutation/mutation.json` by default).
+
+- It covers every toolchain the repository uses that has a `mutation_engine`. With more than one
+  language, list the reports on one line:
+  `report: [mutants.out/outcomes.json, web/reports/mutation/mutation.json]`. A language with no
+  changed source file needs no report; a changed one does.
+- It scores the source files that differ from the base, leaving out tests, and groups them by
+  `criticality` (first match wins, else `domain_logic`). Each group must reach
+  `mutation_targets.<engine>.<class>`. Timeouts count as detected; unviable and ignored mutants
+  don't count.
+- It fails when a changed language has no mutant in any of its changed files, when a mutant's result
+  is unknown, or when cargo-mutants' unmutated test run failed.
+  A changed file without mutants is only noted when others have some, so check that CI mutates
+  everything that changed.
+- When no source file changed, it passes without a report.
+- The Bash version needs `jq`.
 
 **Requiring gates.** List the ones you use, on one line, and `doctor` fails when CI doesn't run
 them:
