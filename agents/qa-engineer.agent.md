@@ -100,11 +100,31 @@ Run mutation testing scoped to the modules touched by this task, using the resol
 
 # Target a specific package (preferred) — substitute {package} in {toolchain.mutation}
 {toolchain.mutation}
-
-# Generate structured output for CI and certification evidence
-mkdir -p .llm/evidence
-{toolchain.mutation} > .llm/evidence/mutation-$(git rev-parse --short HEAD).json
 ```
+
+#### Saving the Report
+
+The tool's console output is **not** the JSON report, so never redirect it into a `.json` file. The
+tool writes the report to a file of its own, relative to the folder you ran it in:
+
+| `mutation_engine` | Report file |
+|---|---|
+| `cargo-mutants` | `mutants.out/outcomes.json` |
+| `stryker-js` | `reports/mutation/mutation.json` |
+| `stryker-net` | `<output folder>/reports/mutation-report.json`, where the output folder is what you gave `--output` |
+
+Remove any report left by an earlier run before you start, so a failed run can't pass an old one off
+as new. Then copy the new report into the evidence folder:
+
+```bash
+mkdir -p .llm/evidence
+cp [report file] .llm/evidence/mutation-$(git rev-parse --short HEAD).json
+```
+
+The next run overwrites the report file, so copy it after each one. If you run the tool more than
+once (several packages or stacks), add the package to each name,
+`mutation-<sha>-<package>.json`, and list every file in your report. If a run wrote no report, it
+failed: say so, and don't claim a score.
 
 #### Interpreting Survivors
 
@@ -134,9 +154,7 @@ For each survivor, document it before writing the kill test:
 
 After adding kill tests, re-run mutation testing to confirm the survivor is dead. Commit the kill tests first, then re-run — the report's SHA must match the commit it was generated against, since the Verifier rejects a stale one:
 
-```bash
-{toolchain.mutation} > .llm/evidence/mutation-$(git rev-parse --short HEAD).json
-```
+Save the new report as described in [Saving the Report](#saving-the-report).
 
 After confirming the survivor is dead, commit the new kill tests immediately without waiting for Conductor approval. Tests are isolated on the task branch:
 
@@ -273,7 +291,7 @@ Produce the final report:
 **Survivors found:** [N]
 **Survivors killed:** [N]
 **New tests added:** [N]
-**Report:** .llm/evidence/mutation-[sha].json
+**Report:** .llm/evidence/mutation-[sha].json (every file, if there is more than one)
 
 ### Tier 5 — Fuzz Testing
 | Target | Duration | Crashes | Status |

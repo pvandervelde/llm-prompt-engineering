@@ -109,8 +109,8 @@ or no recorded tier at all) gets the full check with no exemption.
 
 Do not trust the claimed scores in `## Existing Work`. Read the referenced artefact files directly and re-compute:
 
-* Parse the mutation report JSON at the path given in `## Existing Work` (e.g. `.llm/evidence/mutation-<sha>.json`). Compute score per module. Compare against the target for that module's criticality class (`mutation_targets.<engine>` in Standards — the engine name must also be present in the report). Any module below target → **Critical**.
-* Confirm the report's commit SHA matches `git rev-parse HEAD`. A report generated against an older commit is stale → **Critical**.
+* Parse every mutation report JSON given in `## Existing Work` (e.g. `.llm/evidence/mutation-<sha>.json`). cargo-mutants lists results in `outcomes[].summary`; Stryker in `files.<path>.mutants[].status`. A file that isn't JSON in one of these shapes (saved console output, say) → **Critical**. Compute score per module. Compare against the target for that module's criticality class (`mutation_targets.<engine>` in Standards, where `<engine>` is the toolchain's `mutation_engine`; the QA Engineer's report must name the same one). Any module below target → **Critical**.
+* Confirm the commit SHA in each report's file name matches `git rev-parse --short HEAD`. A report generated against an older commit is stale → **Critical**.
 * Confirm every surviving mutant listed in the report has a corresponding kill test commit (`git log --oneline` for a `test(mutation):` commit referencing that survivor).
 * If a fuzz artefact directory or formal-verification report is referenced but does not exist at the given path → **Critical**. A missing artefact is a failed audit, not a missing file.
 * If the formal-verification report shows COUNTEREXAMPLE/FAIL for any safety-critical module → **Critical**, regardless of what the Conductor's summary claimed.
