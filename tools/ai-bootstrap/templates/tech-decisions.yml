@@ -106,7 +106,7 @@ ci:
 # `workflow check --only <gate>`; a gate with missing input fails. List the gates
 # this repository uses, on one line, so `workflow doctor` fails when CI doesn't
 # run one. Making the CI job required to merge is a repository admin's job.
-# Gates: spec/assertion-coverage
+# Gates: spec/assertion-coverage, spec/traceability, test/red-green-integrity
 gates:
   required: []   # e.g. [spec/assertion-coverage]
 

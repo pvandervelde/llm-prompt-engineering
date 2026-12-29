@@ -80,7 +80,8 @@ bash tools/workflow/workflow.sh check
 
 `workflow doctor` reports whether CI has that step.
 
-**Gates** are extra checks for CI, such as `spec/assertion-coverage`. They read committed files and
+**Gates** are extra checks for CI, such as `spec/assertion-coverage` and
+`test/red-green-integrity`. They read committed files and
 git history, never `.llm/`. List the ones you use under `gates.required` in `.tech-decisions.yml`,
 and give CI a step for each, on a checkout with full history (`fetch-depth: 0`):
 

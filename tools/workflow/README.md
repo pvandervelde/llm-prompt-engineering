@@ -281,6 +281,8 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
 | Gate | Fails when |
 |---|---|
 | `spec/assertion-coverage` | An active assertion in `docs/spec/assertions.md` is named by no test |
+| `spec/traceability` | A test names an assertion that doesn't exist or is deprecated, or there are no assertions to check against |
+| `test/red-green-integrity` | A commit other than a `test:` commit changes or deletes an existing test |
 
 **`spec/assertion-coverage`**
 
@@ -308,6 +310,20 @@ git history. A plain `check` and the hooks never run one. A gate whose input is 
       fetch-depth: 0
   - run: bash tools/workflow/workflow.sh check --only spec/assertion-coverage
   ```
+
+**`spec/traceability`** reads the same test files and names as above, but only numbers of four
+digits or more, so a helper such as `assert_200()` isn't taken for an assertion. It doesn't read
+`.llm/tasks.md`, which isn't committed.
+
+**`test/red-green-integrity`** looks at each commit from the base to `HEAD`. A commit whose subject
+doesn't start with `test:` or `test(scope):` may add test files, but not change or delete one. It
+always needs a base and full history. Its limits:
+
+- Squashing the branch before CI runs hides what happened in each commit. Squashing at merge is fine.
+- A weakened test committed as `test:` passes. It is then a commit of its own that a reviewer can see.
+- Merge commits are not looked at, so a change made while resolving a conflict passes.
+- Any file in a test folder counts, so a bot that updates one there needs a `test:` subject.
+- Rust tests inside source files are not protected unless `test_paths` includes those files.
 
 **Requiring gates.** List the ones you use, on one line, and `doctor` fails when CI doesn't run
 them:
