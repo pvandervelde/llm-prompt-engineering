@@ -80,6 +80,29 @@ echo 'not json' | bash tools/workflow/hook.sh edit; check "15 unreadable input i
 rm .llm/workflow-state.md
 edit Write "$REPO/tests/a.rs"; check "16 nothing is frozen without a task" 0 "$CODE"
 
+cat > .tech-decisions.yml <<'TD'
+toolchains:
+  default: null
+  detect:
+    - if_exists: "app.root"
+      toolchain: fake
+    - if_exists: "web.pkg"
+      toolchain: other
+  fake:
+    test_paths: ["**/*.Specs/"]
+  other:
+    test_paths: ["specs/"]
+TD
+mkdir -p web; : > app.root; : > web/web.pkg
+phase GREEN
+edit Edit "$REPO/web/specs/a.x"; check "S1 test_paths are relative to their stack's folder" 2 "$CODE"
+edit Edit "$REPO/specs/a.x"; check "S2 and do not apply outside it" 0 "$CODE"
+edit Edit "$REPO/App.Specs/a.x"; check "S3 the other stack's still apply" 2 "$CODE"
+mkdir -p "web/[id]"; : > "web/[id]/web.pkg"; rm web/web.pkg
+edit Edit "$REPO/web/[id]/specs/a.x"; check "S4 a stack folder named like a pattern is matched" 2 "$CODE"
+edit Edit "$REPO/web/i/specs/a.x"; check "S5 and only that folder" 0 "$CODE"
+rm -r web app.root .llm/workflow-state.md; config fake
+
 echo "agent-stop"
 stop() { ERR=$(echo "{\"stop_hook_active\": $1}" | bash tools/workflow/hook.sh agent-stop 2>&1); CODE=$?; }
 touch broken; stop false

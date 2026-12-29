@@ -46,7 +46,7 @@ function Test-DoctorChecks {
     param([string]$Root)
     $file = Join-Path $Root ".tech-decisions.yml"
     if (-not (Test-Path $file)) { Add-DoctorResult FAIL checks ".tech-decisions.yml is missing; run bootstrap-ai-repo init"; return }
-    $toolchain = Resolve-Toolchain -Root $Root -Path $file
+    $toolchains = @(Get-RepoStacks -Root $Root -Path $file | ForEach-Object { $_.Toolchain } | Select-Object -Unique)
     $bad = $false
     foreach ($mode in @("fast", "full")) {
         $raw = Get-TechRaw -Path $file -Block "checks" -Key $mode
@@ -55,16 +55,18 @@ function Test-DoctorChecks {
         if ($names.Count -eq 0) { Add-DoctorResult FAIL checks "checks.$mode is empty"; $bad = $true }
         foreach ($name in $names) {
             if ($name -ceq "stubs") { continue }
-            if (-not $toolchain) {
+            if ($toolchains.Count -eq 0) {
                 Add-DoctorResult FAIL checks "no toolchain found; set toolchains.detect or toolchains.default in .tech-decisions.yml"
                 return
             }
-            if (-not (Get-TechValue -Path $file -Block "toolchains" -Key $name -Sub $toolchain)) {
-                Add-DoctorResult FAIL checks "checks.$mode lists $name, but toolchains.$toolchain.$name has no command"; $bad = $true
+            foreach ($toolchain in $toolchains) {
+                if (-not (Get-TechValue -Path $file -Block "toolchains" -Key $name -Sub $toolchain)) {
+                    Add-DoctorResult FAIL checks "checks.$mode lists $name, but toolchains.$toolchain.$name has no command"; $bad = $true
+                }
             }
         }
     }
-    if (-not $bad) { Add-DoctorResult OK checks "every check has a command (toolchain: $toolchain)" }
+    if (-not $bad) { Add-DoctorResult OK checks "every check has a command (toolchain: $($toolchains -join ','))" }
 }
 
 function Test-DoctorRun {

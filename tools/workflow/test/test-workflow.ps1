@@ -650,6 +650,82 @@ New-Item -ItemType Directory "$scr20/deep/er" | Out-Null
 $r = Invoke-Wf $scr20 @("check")
 Assert-Eq "99 toolchain detection finds a match in a subfolder" "other" (Get-JsonField $r.Output "toolchain")
 
+$scrM = Join-Path $env:TEMP "wf-ps-mixed-$(Get-Random)"
+New-Scratch $scrM
+@'
+toolchains:
+  default: fallback
+  detect:
+    - if_exists: "*.csproj|*.sln"
+      toolchain: dotnet
+    - if_exists: "package.json"
+      toolchain: typescript
+'@ | Set-Content "$scrM/.tech-decisions.yml"
+foreach ($d in "src/Api", "web/[id]", ".llm") { New-Item -ItemType Directory (Join-Path $scrM $d) -Force | Out-Null }
+foreach ($f in "App.sln", "src/Api/Api.csproj", "web/package.json", "web/[id]/package.json") { [IO.File]::WriteAllText((Join-Path $scrM $f), "") }
+@'
+```yaml
+id: "1.0"
+paths: ["web/src/new.ts", "src/Api/"]
+```
+```yaml
+id: "2.0"
+```
+'@ | Set-Content "$scrM/.llm/tasks.md"
+$r = Invoke-Wf $scrM @("toolchain", "--path", "web/src/new.ts")
+Assert-Contains "M1 the nearest manifest wins over the root's" $r.Output '{"toolchains":[{"toolchain":"typescript","directories":["web"],"paths":["web/src/new.ts"]}]}'
+$r = Invoke-Wf $scrM @("toolchain", "--task", "1.0")
+Assert-Contains "M2 a task across two stacks gets both" $r.Output '{"toolchains":[{"toolchain":"typescript","directories":["web"],"paths":["web/src/new.ts"]},{"toolchain":"dotnet","directories":["src/Api"],"paths":["src/Api/"]}]}'
+$r = Invoke-Wf $scrM @("toolchain", "--task", "2.0")
+Assert-Contains "M3 a task without paths gets the repository's toolchain and says so" $r.Output '{"toolchains":[{"toolchain":"dotnet","directories":["."],"paths":[]}],"reason":"no-paths"}'
+$r = Invoke-Wf $scrM @("toolchain", "--path", "web/[id]/a.ts")
+Assert-Contains "M4 a folder name is not read as a pattern" $r.Output '"directories":["web/[id]"]'
+$r = Invoke-Wf $scrM @("toolchain", "--path", "docs/readme.md")
+Assert-Contains "M5 a path with no manifest above it but the root's" $r.Output '"toolchain":"dotnet","directories":["."]'
+Remove-Item "$scrM/App.sln"
+$r = Invoke-Wf $scrM @("toolchain", "--path", "docs/readme.md")
+Assert-Contains "M6 without a root manifest the repository's toolchain is used" $r.Output '"toolchain":"dotnet","directories":["."]'
+Remove-Item -Recurse -Force $scrM
+
+# Each command succeeds only in the folder that holds its file.
+$scrS = Join-Path $env:TEMP "wf-ps-stacks-$(Get-Random)"
+New-Scratch $scrS
+function Set-StacksConfig {
+    param([string]$Ignore = "")
+    @"
+toolchains:
+  default: null
+  ignore: [$Ignore]
+  detect:
+    - if_exists: "*.csproj|*.sln"
+      toolchain: dotnet
+    - if_exists: "package.json"
+      toolchain: typescript
+  dotnet:
+    build: "git hash-object root.txt"
+    test: "git --version"
+  typescript:
+    build: "git hash-object web.txt"
+checks:
+  fast: [build]
+  full: [build, test]
+"@ | Set-Content "$scrS/.tech-decisions.yml"
+}
+Set-StacksConfig
+foreach ($d in "src/Api", "web") { New-Item -ItemType Directory (Join-Path $scrS $d) -Force | Out-Null }
+foreach ($f in "App.sln", "root.txt", "src/Api/Api.csproj", "web/package.json", "web/web.txt") { [IO.File]::WriteAllText((Join-Path $scrS $f), "") }
+$r = Invoke-Wf $scrS @("check", "--fast")
+Assert-Eq "S1 check runs every stack, in its own folder, and a nested project once" "PASS dotnet,typescript 2" "$(Get-JsonField $r.Output 'result') $(($r.Output | Select-String '"toolchain":"([^"]*)"').Matches[0].Groups[1].Value) $(Get-JsonField $r.Output 'steps')"
+Remove-Item "$scrS/web/web.txt"
+$r = Invoke-Wf $scrS @("check", "--fast")
+Assert-Contains "S2 a failure names the stack" $r.Output '"failed":["build-typescript-web"]'
+$r = Invoke-Wf $scrS @("doctor")
+Assert-Contains "S3 doctor wants every stack's commands" $r.Output '"failed":["checks"'
+Set-StacksConfig '"web/**"'
+$r = Invoke-Wf $scrS @("check")
+Assert-Eq "S4 an ignored manifest is no stack" "PASS dotnet 2" "$(Get-JsonField $r.Output 'result') $(Get-JsonField $r.Output 'toolchain') $(Get-JsonField $r.Output 'steps')"
+Remove-Item -Recurse -Force $scrS
+
 $scr21 = Join-Path $env:TEMP "wf-ps-t21-$(Get-Random)"
 New-Scratch $scr21
 Step-ToRun $scr21 "s1"

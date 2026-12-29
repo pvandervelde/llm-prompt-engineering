@@ -196,11 +196,44 @@ and CI can use the same command:
 - Every check runs even if an earlier one failed. Output goes to `.llm/check/<name>.log`, and
   the end of each failing log is printed. Exits `1` if anything failed.
 - A listed check with no command **fails**. Remove the name from the list if you don't want it.
-- The toolchain is the first `toolchains.detect` entry matching a file anywhere in the repo,
-  else `toolchains.default`.
+- A repository with one toolchain is checked from its root. The toolchain is the first
+  `toolchains.detect` entry matching a file anywhere in the repo, else `toolchains.default`.
+  With more than one, see "Several stacks" below.
 - Commands run through `bash` in `workflow.sh`, and in `workflow.ps1` on Linux/macOS. On
   Windows, `workflow.ps1` uses `cmd`.
 - `stubs` is built in, see below.
+
+**Several stacks.** When the manifests in a repository belong to different toolchains, `check`,
+`run` and the hooks cover all of them. Each listed check runs once per stack, from the topmost
+folder holding that toolchain's manifest: with `App.sln` at the root and `web/package.json`,
+the .NET commands run at the root and the TypeScript commands in `web/`. Steps and logs are
+named for the stack (`build-typescript-web`), and `toolchain` in the result lists them all
+(`dotnet,typescript`).
+
+- A folder with manifests for two toolchains counts for the one listed first in `detect`.
+- A manifest inside a folder already covered by the same toolchain adds nothing, so a workspace
+  or solution runs once.
+- Every stack needs a command for every listed check, and CI needs every stack's tools.
+- To leave a manifest out, such as a test fixture or a `package.json` that only holds tooling,
+  list it in `toolchains.ignore`, as globs from the root:
+
+  ```yaml
+  toolchains:
+    ignore: ["package.json", "tests/fixtures/**"]
+  ```
+
+**Toolchain per task.** `workflow toolchain --task <id>` (or `--path <path>`, repeatable) says
+which toolchains a task needs, so that a frontend task in a .NET repository gets the frontend's
+commands:
+
+```json
+{"toolchains":[{"toolchain":"typescript","directories":["web"],"paths":["web/src/app.ts"]}]}
+```
+
+It reads the task's `paths` in `.llm/tasks.md`. For each path, the `toolchains.detect` match in
+the nearest folder at or above it wins; two matches in one folder go by their order in `detect`.
+With no match up to the root, the repository's toolchain is used. A task that spans stacks gets
+one entry for each. With no paths at all the answer carries `"reason":"no-paths"`.
 
 **Your own script.** What the checks are is up to your repository. If it already has a script
 that runs them, add it to your toolchain's block and list it:

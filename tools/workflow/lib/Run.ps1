@@ -51,11 +51,9 @@ function Split-InlineList {
     return @($text -split ',' | ForEach-Object { ConvertFrom-YamlScalar $_.Trim() } | Where-Object { $_ -ne "" })
 }
 
-# First toolchains.detect entry with a matching file anywhere in the repo,
-# else toolchains.default. Empty if neither resolves.
-function Resolve-Toolchain {
-    param([string]$Root, [string]$Path)
-    if (-not (Test-Path $Path)) { return "" }
+# toolchains.detect as { Globs, Name } entries, in order.
+function Get-DetectEntries {
+    param([string]$Path)
     $inBlock = $false; $inDetect = $false; $globs = ""
     foreach ($line in (Get-Content $Path)) {
         if ($line -match '^[^ #]') { $inBlock = $line -cmatch '^toolchains:'; $inDetect = $false; continue }
@@ -64,13 +62,100 @@ function Resolve-Toolchain {
         if (-not $inDetect) { continue }
         if ($line -match '- if_exists:\s*(.*)$') { $globs = $Matches[1].Trim().Trim('"') }
         elseif ($line -match '^ +toolchain:\s*(\S+)') {
-            $name = $Matches[1].Trim('"')
-            foreach ($glob in ($globs -split '\|' | Where-Object { $_ })) {
-                if (@(git -C $Root ls-files -co --exclude-standard -- ":(glob)**/$glob").Count -gt 0) { return $name }
-            }
+            [PSCustomObject]@{ Globs = @($globs -split '\|' | Where-Object { $_ }); Name = $Matches[1].Trim('"') }
+        }
+    }
+}
+
+# Files matching a glob, without those toolchains.ignore leaves out of detection.
+function Get-RepoFiles {
+    param([string]$Root, [string]$Path, [string]$Pattern)
+    $specs = @(":(glob)$Pattern")
+    $raw = Get-TechRaw -Path $Path -Block "toolchains" -Key "ignore"
+    if ($null -ne $raw) { $specs += @(Split-InlineList $raw | ForEach-Object { ":(exclude,glob)$_" }) }
+    return @(git -C $Root -c core.quotePath=false ls-files -co --exclude-standard -- @specs)
+}
+
+# First toolchains.detect entry with a matching file anywhere in the repo,
+# else toolchains.default. Empty if neither resolves.
+function Resolve-Toolchain {
+    param([string]$Root, [string]$Path)
+    if (-not (Test-Path $Path)) { return "" }
+    foreach ($entry in (Get-DetectEntries $Path)) {
+        foreach ($glob in $entry.Globs) {
+            if (@(Get-RepoFiles $Root $Path "**/$glob").Count -gt 0) { return $entry.Name }
         }
     }
     return Get-TechValue -Path $Path -Block "toolchains" -Key "default"
+}
+
+# The toolchain whose manifest sits directly in a folder ("" for the root).
+function Get-DirectoryToolchain {
+    param([string]$Root, [string]$Path, [object[]]$Entries, [string]$Directory)
+    # A folder such as "[id]" must not be read as a pattern. Each special character
+    # becomes a class of its own: Git for Windows reads a backslash as a slash.
+    $prefix = if ($Directory) { ($Directory -replace '([\[*?])', '[$1]') + "/" } else { "" }
+    foreach ($entry in $Entries) {
+        foreach ($glob in $entry.Globs) {
+            if (@(Get-RepoFiles $Root $Path "$prefix$glob").Count -gt 0) { return $entry.Name }
+        }
+    }
+    return ""
+}
+
+# The toolchain for one path from the root: the manifest in the nearest folder at
+# or above it wins, so each part of a mixed repository gets its own stack. Without
+# one, the repository's toolchain. The path need not exist yet.
+function Resolve-PathToolchain {
+    param([string]$Root, [string]$Path, [string]$Target)
+    $dir = $Target.TrimEnd('/')
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $dir) -PathType Container)) {
+        $dir = if ($dir.Contains('/')) { $dir.Substring(0, $dir.LastIndexOf('/')) } else { "" }
+    }
+    if ($dir -eq ".") { $dir = "" }
+    if (Test-Path $Path) {
+        $entries = @(Get-DetectEntries $Path)
+        while ($true) {
+            $name = Get-DirectoryToolchain $Root $Path $entries $dir
+            if ($name) { return [PSCustomObject]@{ Name = $name; Directory = $(if ($dir) { $dir } else { "." }) } }
+            if (-not $dir) { break }
+            $dir = if ($dir.Contains('/')) { $dir.Substring(0, $dir.LastIndexOf('/')) } else { "" }
+        }
+    }
+    return [PSCustomObject]@{ Name = (Resolve-Toolchain -Root $Root -Path $Path); Directory = "." }
+}
+
+# What check, run and the hooks cover. A repository with one toolchain is checked
+# from its root. With several, each is checked in the topmost folders that hold
+# its manifest. Empty if none resolves.
+function Get-RepoStacks {
+    param([string]$Root, [string]$Path)
+    if (-not (Test-Path $Path)) { return @() }
+    $entries = @(Get-DetectEntries $Path)
+    # The first detect entry wins a folder.
+    $found = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($entry in $entries) {
+        foreach ($glob in $entry.Globs) {
+            foreach ($file in (Get-RepoFiles $Root $Path "**/$glob")) {
+                $dir = if ($file.Contains('/')) { $file.Substring(0, $file.LastIndexOf('/')) } else { "." }
+                if (-not $found.ContainsKey($dir)) { $found[$dir] = $entry.Name }
+            }
+        }
+    }
+    # Ordinal order puts "." and every parent before the folders inside it.
+    $dirs = [string[]]@($found.Keys)
+    [Array]::Sort($dirs, [StringComparer]::Ordinal)
+    $stacks = @()
+    foreach ($dir in $dirs) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $dir) -PathType Container)) { continue }
+        $name = $found[$dir]
+        $covered = @($stacks | Where-Object { $_.Toolchain -ceq $name -and ($_.Directory -eq "." -or $dir.StartsWith("$($_.Directory)/", [StringComparison]::Ordinal)) })
+        if ($covered.Count -eq 0) { $stacks += [PSCustomObject]@{ Toolchain = $name; Directory = $dir } }
+    }
+    if (@($stacks | ForEach-Object { $_.Toolchain } | Select-Object -Unique).Count -gt 1) { return $stacks }
+    $only = Resolve-Toolchain -Root $Root -Path $Path
+    if ($only) { return @([PSCustomObject]@{ Toolchain = $only; Directory = "." }) }
+    return @()
 }
 
 # ---- test files ------------------------------------------------------------
@@ -80,11 +165,13 @@ $CommonTests = '(^|/)tests?/|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|_test\.go$|(^|/
 
 function Get-TestGlobs {
     param([string]$Root, [string]$Path)
-    $toolchain = Resolve-Toolchain -Root $Root -Path $Path
-    if (-not $toolchain) { return @() }
-    $raw = Get-TechRaw -Path $Path -Block "toolchains" -Key "test_paths" -Sub $toolchain
-    if ($null -eq $raw) { return @() }
-    return @(Split-InlineList $raw)
+    foreach ($stack in @(Get-RepoStacks -Root $Root -Path $Path)) {
+        $raw = Get-TechRaw -Path $Path -Block "toolchains" -Key "test_paths" -Sub $stack.Toolchain
+        if ($null -eq $raw) { continue }
+        # test_paths are relative to the stack's folder.
+        $prefix = if ($stack.Directory -eq ".") { "" } else { ($stack.Directory -replace '([\[*?])', '[$1]') + "/" }
+        foreach ($glob in @(Split-InlineList $raw)) { if ($glob) { "$prefix$glob" } }
+    }
 }
 
 # A trailing "/" means everything below it. "**/" also matches no folder at all;
@@ -133,7 +220,7 @@ function Add-StepFailure {
 # Runs one command through cmd (Windows) or bash, with a timeout in seconds
 # (0 for none).
 function Invoke-StepCommand {
-    param([string]$Name, [string]$CommandLine, [int]$Limit)
+    param([string]$Name, [string]$CommandLine, [int]$Limit, [string]$Directory = ".")
     $onWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($onWindows) {
@@ -144,7 +231,7 @@ function Invoke-StepCommand {
         $psi.ArgumentList.Add("-c")
         $psi.ArgumentList.Add($CommandLine)
     }
-    $psi.WorkingDirectory = $script:StepRoot
+    $psi.WorkingDirectory = if ($Directory -eq ".") { $script:StepRoot } else { Join-Path $script:StepRoot $Directory }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
@@ -161,6 +248,7 @@ function Invoke-StepCommand {
     $process.WaitForExit($(if ($note) { 10000 } else { -1 })) | Out-Null
     $code = if ($note) { 124 } else { $process.ExitCode }
     $text = @("$ $CommandLine")
+    if ($Directory -ne ".") { $text += "(in $Directory)" }
     foreach ($s in $streams) {
         # A background process the command left behind can hold a stream open.
         if ($s.Wait(5000)) { $text += $s.Result } else { $text += "(output lost: a background process is still holding it open)" }
@@ -350,20 +438,29 @@ function Get-CheckNames {
     return $names
 }
 
-# Runs each named check except `stubs`, which the callers handle.
+# Runs each named check except `stubs`, which the callers handle, once for every
+# stack from Get-RepoStacks.
 function Invoke-CheckSteps {
-    param([string]$TechFile, [string]$Toolchain, [string[]]$Names)
-    foreach ($name in $Names) {
-        if ($name -ceq "stubs") { continue }
-        if (-not $Toolchain) {
-            Add-StepFailure $name "no toolchain resolved; set toolchains.detect or toolchains.default in .tech-decisions.yml"
-            continue
-        }
-        $cmd = Get-TechValue -Path $TechFile -Block "toolchains" -Key $name -Sub $Toolchain
-        if (-not $cmd) {
-            Add-StepFailure $name "toolchains.$Toolchain.$name has no command; set one, or remove $name from the checks list"
-        } else {
-            Invoke-StepCommand -Name $name -CommandLine $cmd -Limit 0
+    param([string]$TechFile, [object[]]$Stacks, [string[]]$Names)
+    $checks = @($Names | Where-Object { $_ -cne "stubs" })
+    if ($Stacks.Count -eq 0) {
+        foreach ($name in $checks) { Add-StepFailure $name "no toolchain resolved; set toolchains.detect or toolchains.default in .tech-decisions.yml" }
+        return
+    }
+    foreach ($stack in $Stacks) {
+        $toolchain = $stack.Toolchain
+        foreach ($name in $checks) {
+            $step = $name
+            if ($Stacks.Count -gt 1) {
+                $step = "$name-$toolchain"
+                if ($stack.Directory -ne ".") { $step += "-" + ($stack.Directory -replace '[^A-Za-z0-9._-]', '-') }
+            }
+            $cmd = Get-TechValue -Path $TechFile -Block "toolchains" -Key $name -Sub $toolchain
+            if (-not $cmd) {
+                Add-StepFailure $step "toolchains.$toolchain.$name has no command; set one, or remove $name from the checks list"
+            } else {
+                Invoke-StepCommand -Name $step -CommandLine $cmd -Limit 0 -Directory $stack.Directory
+            }
         }
     }
 }
@@ -384,7 +481,7 @@ function Invoke-Check {
     if (-not $haveOnly -and $base) { Fail "check: --base only applies to --only" }
     $root = Get-RepoRoot
     $techFile = Join-Path $root ".tech-decisions.yml"
-    $plain = @(); $gates = @(); $toolchain = ""
+    $plain = @(); $gates = @(); $stacks = @()
     if ($haveOnly) {
         $mode = "only"
         # PowerShell turns an unquoted a,b into "a b", so spaces separate too.
@@ -399,14 +496,14 @@ function Invoke-Check {
         $plain = @(Get-CheckNames -TechFile $techFile -Mode $mode)
     }
     # A gate on its own needs no toolchain.
-    if ($plain.Count -gt 0) { $toolchain = Resolve-Toolchain -Root $root -Path $techFile }
+    if ($plain.Count -gt 0) { $stacks = @(Get-RepoStacks -Root $root -Path $techFile) }
     Start-Steps -Root $root -Kind "check"
-    if ($plain.Count -gt 0) { Invoke-CheckSteps -TechFile $techFile -Toolchain $toolchain -Names $plain }
+    if ($plain.Count -gt 0) { Invoke-CheckSteps -TechFile $techFile -Stacks $stacks -Names $plain }
     if ($plain -ccontains "stubs") { Invoke-StubStep -TechFile $techFile -CurrentTask "" -Release $false }
     foreach ($gate in $gates) { Invoke-GateStep -Name $gate -TechFile $techFile -Base $base }
 
     $result = if ($script:StepFailed.Count -eq 0) { "PASS" } else { "FAIL" }
-    [PSCustomObject]@{ result = $result; mode = $mode; toolchain = "$toolchain"; steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/check" } | ConvertTo-Json -Compress
+    [PSCustomObject]@{ result = $result; mode = $mode; toolchain = (@($stacks | ForEach-Object { $_.Toolchain } | Select-Object -Unique) -join ","); steps = $script:StepTotal; failed = @($script:StepFailed); logs = ".llm/check" } | ConvertTo-Json -Compress
     if ($result -ne "PASS") { exit 1 }
 }
 
@@ -481,7 +578,7 @@ function Invoke-Run {
 
     $names = @(Get-CheckNames -TechFile $techFile -Mode "full")
     Start-Steps -Root $root -Kind "run"
-    Invoke-CheckSteps -TechFile $techFile -Toolchain (Resolve-Toolchain -Root $root -Path $techFile) -Names $names
+    Invoke-CheckSteps -TechFile $techFile -Stacks @(Get-RepoStacks -Root $root -Path $techFile) -Names $names
     Invoke-StubStep -TechFile $techFile -CurrentTask $task -Release $release
     Invoke-ClaimStep -CurrentTask $task
     Invoke-ControlStep -CurrentTask $task -Release $release

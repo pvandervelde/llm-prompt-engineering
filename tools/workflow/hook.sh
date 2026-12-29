@@ -44,7 +44,7 @@ frozen_phase() { case "$(field 'Current Phase')" in GREEN) echo GREEN ;; REFACTO
 # here; `workflow doctor` and CI report that, instead of every commit failing.
 run_check() {
   local args=(check)
-  if [ -z "$(resolve_toolchain "$ROOT" "$TECH")" ]; then
+  if [ -z "$(repo_stacks "$ROOT" "$TECH")" ]; then
     echo "workflow: no toolchain set in $TECH, so no checks were run" >&2
     return 0
   fi
