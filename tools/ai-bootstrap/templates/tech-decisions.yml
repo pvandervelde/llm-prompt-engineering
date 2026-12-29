@@ -107,7 +107,8 @@ ci:
 # this repository uses, on one line, so `workflow doctor` fails when CI doesn't
 # run one. Making the CI job required to merge is a repository admin's job.
 # Gates: spec/assertion-coverage, spec/traceability, test/red-green-integrity,
-#        quality/coverage-ratchet, quality/mutation
+#        quality/coverage-ratchet, quality/mutation,
+#        security/findings
 gates:
   required: []   # e.g. [spec/assertion-coverage]
   # Reports the quality gates read. CI makes them; don't commit them.
@@ -116,6 +117,8 @@ gates:
     base_report: null   # Cobertura XML for the merge base
   mutation:
     report: null        # cargo-mutants outcomes.json or Stryker JSON; [a, b] with two languages
+  security:
+    reports: []         # SARIF files from your scanners, on one line
 
 # Optional: which paths make up each module named in docs/spec/assertions.md.
 # spec/assertion-coverage skips a mapped module when none of its paths changed;

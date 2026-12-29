@@ -1355,6 +1355,63 @@ $r = Invoke-Gate34 $mu @("--base", "main")
 Assert-Eq "222e an unchanged language needs no report" "PASS" (Get-Result $r)
 
 Write-Host ""
+Write-Host "Tier 18 - security findings"
+$scr35 = Join-Path $env:TEMP "wf-ps-t35-$(Get-Random)"
+New-Scratch $scr35
+function Invoke-Sec {
+    $r = Invoke-Wf $scr35 @("check", "--only", "security/findings")
+    $log = "$scr35/.llm/check/security-findings.log"
+    $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+    $r | Add-Member -NotePropertyName Log -NotePropertyValue "$text" -PassThru
+}
+function Set-Sarif([string]$Results, [string]$Score = "9.8", [string]$Extra = "") {
+    "{`"version`":`"2.1.0`",`"runs`":[{$Extra`"tool`":{`"driver`":{`"name`":`"x`",`"rules`":[{`"id`":`"R1`",`"properties`":{`"security-severity`":`"$Score`"}},{`"id`":`"R2`"}]}},`"results`":[$Results]}]}" |
+        Set-Content "$scr35/out/scan.sarif"
+}
+New-Item -ItemType Directory -Path "$scr35/out" -Force | Out-Null
+$r = Invoke-Sec
+Assert-Contains "223 security without settings fails" $r.Log "set gates.security.reports"
+Add-Content "$scr35/.tech-decisions.yml" "gates:`n  security:`n    reports: [out/scan.sarif]"
+$r = Invoke-Sec
+Assert-Contains "224 a missing scan report fails" $r.Log "out/scan.sarif does not exist"
+Set-Sarif ""
+$r = Invoke-Sec
+Assert-Eq "225 a scan without findings passes" "PASS|0" "$(Get-Result $r)|$($r.ExitCode)"
+Set-Sarif '{"ruleId":"R1","locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.c"},"region":{"startLine":3}}}]}'
+$r = Invoke-Sec
+Assert-Eq "226 a critical finding fails" "FAIL|1" "$(Get-Result $r)|$($r.ExitCode)"
+Assert-Contains "227 the log says where" $r.Log "R1 (9.8) at src/a.c:3"
+Set-Sarif '{"ruleId":"R1","level":"error"}' "6.9"
+$r = Invoke-Sec
+Assert-Eq "228 a medium finding passes, whatever its level" "PASS" (Get-Result $r)
+Set-Sarif '{"ruleIndex":0}' "7.0"
+$r = Invoke-Sec
+Assert-Eq "229 a high finding named by rule index fails" "FAIL" (Get-Result $r)
+Set-Sarif '{"ruleId":"R2","level":"error"}'
+$r = Invoke-Sec
+Assert-Eq "230 an unscored error fails" "FAIL" (Get-Result $r)
+Set-Sarif '{"ruleId":"R2"}'
+$r = Invoke-Sec
+Assert-Eq "231 an unscored warning passes" "PASS" (Get-Result $r)
+Set-Sarif '{"ruleId":"R1","suppressions":[{"kind":"external","status":"accepted"}]}'
+$r = Invoke-Sec
+Assert-Eq "232 an accepted suppression resolves a finding" "PASS" (Get-Result $r)
+Set-Sarif '{"ruleId":"R1","suppressions":[{"kind":"external","status":"underReview"}]}'
+$r = Invoke-Sec
+Assert-Eq "233 a suppression under review does not" "FAIL" (Get-Result $r)
+Set-Sarif "" "9.8" '"invocations":[{"executionSuccessful":false}],'
+$r = Invoke-Sec
+Assert-Contains "234 a scan that did not finish fails" $r.Log "can't be read as a SARIF report"
+'{}' | Set-Content "$scr35/out/scan.sarif"
+$r = Invoke-Sec
+Assert-Eq "235 a file that is not SARIF fails" "FAIL" (Get-Result $r)
+Set-Sarif ""
+git -C $scr35 add -f out/scan.sarif
+git -C $scr35 commit -q -m scan
+$r = Invoke-Sec
+Assert-Contains "236 a committed scan report fails" $r.Log "is committed"
+
+Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="
 if ($script:FailCount -gt 0) {
     Write-Host "Failed scenarios:"

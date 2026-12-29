@@ -3,7 +3,7 @@
 # files and git history, never an agent's report, and fails when its input is
 # missing. Mirrors Gates.ps1. Sourced by workflow.sh after run.sh.
 
-GATE_NAMES="spec/assertion-coverage spec/traceability test/red-green-integrity quality/coverage-ratchet quality/mutation"
+GATE_NAMES="spec/assertion-coverage spec/traceability test/red-green-integrity quality/coverage-ratchet quality/mutation security/findings"
 GATE_BASE=""
 
 # gate_base <--base value or empty> <log>: sets GATE_BASE to the merge base, or
@@ -345,6 +345,48 @@ gate_mutation() {
   return "$bad"
 }
 
+# One line per open finding of one SARIF report that is Critical or High. A rule's
+# security-severity of 7.0 or more is; without a score, level "error" is.
+# Suppressed results are resolved.
+gate_sarif() {
+  jq -r '
+    if .version != "2.1.0" or (.runs | type) != "array" or (.runs | length) == 0 then error("not a SARIF 2.1.0 report with a run") else . end
+    | .runs[]
+    | if [.invocations[]? | select(.executionSuccessful == false)] | length > 0 then error("the scan did not finish") else . end
+    | if (.results | type) != "array" then error("a run has no results list") else . end
+    | . as $run
+    | ([$run.tool.driver.rules[]?, $run.tool.extensions[]?.rules[]?] | map({(.id): .}) | add // {}) as $rules
+    | .results[]
+    | select((.kind // "fail") == "fail")
+    | select((.suppressions // []) | length == 0 or any(.[]; (.status // "accepted") != "accepted"))
+    | (.ruleId // .rule.id // (if (.ruleIndex // -1) >= 0 then $run.tool.driver.rules[.ruleIndex].id else null end)) as $id
+    | (if $id then ($rules[$id] // $rules[$id | split("/")[0]]) else null end) as $rule
+    | ($rule.properties["security-severity"] // .properties["security-severity"]) as $score
+    | (.level // $rule.defaultConfiguration.level // "warning") as $level
+    | select(if $score != null then ($score | tonumber) >= 7 else $level == "error" end)
+    | "\($id // "no rule") (\($score // $level)) at \(.locations[0].physicalLocation.artifactLocation.uri // "?"):\(.locations[0].physicalLocation.region.startLine // "?")"
+  ' "$1"
+}
+
+# No open Critical or High finding in any report that gates.security.reports names.
+gate_security() {
+  local tech="$1" log="$2" raw path full found bad=0 reports
+  raw=$(tech_raw "$tech" gates reports security) || raw=""
+  reports=$(split_list "$raw")
+  if [ -z "$reports" ] || [ "$reports" = "null" ]; then
+    echo "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes, on one line" >> "$log"; return 1
+  fi
+  if ! command -v jq > /dev/null 2>&1; then echo "security/findings needs jq" >> "$log"; return 1; fi
+  while IFS= read -r path; do
+    case "$path" in /*|[A-Za-z]:*) full="$path" ;; *) full="$ROOT_DIR/$path" ;; esac
+    gate_fresh "$full" "$path" "$log" || { bad=1; continue; }
+    if ! found=$(gate_sarif "$full" 2>> "$log"); then echo "$path can't be read as a SARIF report" >> "$log"; bad=1
+    elif [ -n "$found" ]; then printf '%s\n' "$found" | tr -d '\r' >> "$log"; bad=1
+    fi
+  done <<< "$reports"
+  return "$bad"
+}
+
 # step_gate <name> <tech file> <--base value or empty>
 step_gate() {
   local name="$1" log="$STEP_LOG_DIR/${1//\//-}.log" rc=0
@@ -355,6 +397,7 @@ step_gate() {
     test/red-green-integrity) gate_red_green "$2" "$3" "$log" || rc=1 ;;
     quality/coverage-ratchet) gate_coverage "$2" "$log" || rc=1 ;;
     quality/mutation) gate_mutation "$2" "$3" "$log" || rc=1 ;;
+    security/findings) gate_security "$2" "$log" || rc=1 ;;
   esac
   step_record "$name" "$rc"
 }

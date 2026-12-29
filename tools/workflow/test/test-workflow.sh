@@ -1243,6 +1243,58 @@ gate34 "$M" --base main
 assert_eq "222e an unchanged language needs no report" "PASS" "$(json_field "$out" result)"
 
 echo
+echo "Tier 18 - security findings"
+SCR35="$(mktemp -d)"; new_scratch "$SCR35"
+S=security/findings
+sec() { out=$(wf "$SCR35" check --only "$S"); code=$?; LOG=$(cat "$SCR35/.llm/check/security-findings.log" 2>/dev/null); }
+# sarif <results json> [rule security-severity] [extra run fields]
+sarif() {
+  printf '{"version":"2.1.0","runs":[{%s"tool":{"driver":{"name":"x","rules":[{"id":"R1","properties":{"security-severity":"%s"}},{"id":"R2"}]}},"results":[%s]}]}\n' \
+    "${3:-}" "${2:-9.8}" "$1" > "$SCR35/out/scan.sarif"
+}
+mkdir -p "$SCR35/out"
+sec
+assert_contains "223 security without settings fails" "$LOG" "set gates.security.reports"
+printf 'gates:\n  security:\n    reports: [out/scan.sarif]\n' >> "$SCR35/.tech-decisions.yml"
+sec
+assert_contains "224 a missing scan report fails" "$LOG" "out/scan.sarif does not exist"
+sarif ""
+sec
+assert_eq "225 a scan without findings passes" "PASS|0" "$(json_field "$out" result)|$code"
+sarif '{"ruleId":"R1","locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.c"},"region":{"startLine":3}}}]}'
+sec
+assert_eq "226 a critical finding fails" "FAIL|1" "$(json_field "$out" result)|$code"
+assert_contains "227 the log says where" "$LOG" "R1 (9.8) at src/a.c:3"
+sarif '{"ruleId":"R1","level":"error"}' 6.9
+sec
+assert_eq "228 a medium finding passes, whatever its level" "PASS" "$(json_field "$out" result)"
+sarif '{"ruleIndex":0}' 7.0
+sec
+assert_eq "229 a high finding named by rule index fails" "FAIL" "$(json_field "$out" result)"
+sarif '{"ruleId":"R2","level":"error"}'
+sec
+assert_eq "230 an unscored error fails" "FAIL" "$(json_field "$out" result)"
+sarif '{"ruleId":"R2"}'
+sec
+assert_eq "231 an unscored warning passes" "PASS" "$(json_field "$out" result)"
+sarif '{"ruleId":"R1","suppressions":[{"kind":"external","status":"accepted"}]}'
+sec
+assert_eq "232 an accepted suppression resolves a finding" "PASS" "$(json_field "$out" result)"
+sarif '{"ruleId":"R1","suppressions":[{"kind":"external","status":"underReview"}]}'
+sec
+assert_eq "233 a suppression under review does not" "FAIL" "$(json_field "$out" result)"
+sarif "" 9.8 '"invocations":[{"executionSuccessful":false}],'
+sec
+assert_contains "234 a scan that did not finish fails" "$LOG" "can't be read as a SARIF report"
+echo '{}' > "$SCR35/out/scan.sarif"
+sec
+assert_eq "235 a file that is not SARIF fails" "FAIL" "$(json_field "$out" result)"
+sarif ""
+(cd "$SCR35" && git add -f out/scan.sarif && git commit -q -m scan)
+sec
+assert_contains "236 a committed scan report fails" "$LOG" "is committed"
+
+echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
   echo "Failed scenarios:"
