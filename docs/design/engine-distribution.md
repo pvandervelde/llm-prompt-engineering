@@ -1,7 +1,9 @@
 # Design: fetch the workflow engine instead of copying it
 
-Status: implemented in this repository, except the release setup (step 2 of [Order of work](#order-of-work)).
-No repository has been migrated yet.
+Status: implemented in this repository. Still to do: turn on immutable releases (see
+[Security](#security)), make the first release, and migrate the other repositories.
+
+To make a release, see [CONTRIBUTING.md](../../CONTRIBUTING.md#making-a-release).
 
 ## Problem
 
@@ -107,16 +109,16 @@ any other repository.
 
 ### Making a release
 
-Nothing makes releases at the moment. A workflow, `release-on-merge.yml`, created the tags up to
-v0.9.0 on each merge to `master`, and was removed straight after that release. The release-regent
-app takes over, as it does for `repo_roller` and `queue-runtime`:
+A workflow, `release-on-merge.yml`, created the tags up to v0.9.0 on each merge to `master`, and was
+removed straight after that release. The release-regent app has taken over, as it does for
+`repo_roller` and `queue-runtime`:
 
 1. When a pull request merges, the app works out the next version from the commit messages since
    the last tag, and opens or updates a release pull request with the changelog.
 2. The maintainer merges that pull request when they want to release.
 3. The app creates the tag and the GitHub release on the merge commit.
 
-This repository needs the app installed and a `.release-regent.toml`:
+The app is installed, and `.release-regent.toml` contains:
 
 ```toml
 [core]
@@ -203,15 +205,14 @@ afterwards, and a bad release being accepted.
 
 Set up before the first release that repositories depend on:
 
-| Setting | Why |
-|---|---|
-| Tag ruleset on all tags: restrict creation, with the release-regent app as the only bypass | Only the app can release. Same as `protect-tags` in the other repositories |
-| Second tag ruleset on all tags: restrict updates and deletions, with no bypass | The existing `protect-tags` rulesets restrict creation only, so anyone with write access can still move or delete a tag. It is separate because a bypass applies to a whole ruleset |
-| Immutable releases (currently off) | GitHub locks the tag to its commit, even if a ruleset is later turned off |
-| Required status check `ci-result` on `master` | A release pull request can currently merge with failing CI: `ci.yml` refers to a `require-ci` ruleset, but the repository only has `protect-master` |
+| Setting | Why | State |
+|---|---|---|
+| Tag ruleset `protect-tags` on all tags: restrict creation, updates and deletions, with the release-regent app as the only bypass | Only the app can release, and nobody else can move or delete a tag. The bypass covers the whole ruleset, so the app itself still can | Done |
+| Immutable releases | GitHub locks a release's tag to its commit, for the app too, and even if the ruleset is later turned off. It only covers releases published after it is turned on | To do |
+| Required status check `ci-result` on `master`, in `protect-master` | A release pull request can't merge with failing CI | Done |
 
 Nobody can push a release tag by hand under these rules. If the app is down, the maintainer has to
-disable the creation ruleset for the duration.
+disable `protect-tags` for the duration.
 
 Don't let Renovate merge engine updates automatically: that gives up the review this design
 depends on.

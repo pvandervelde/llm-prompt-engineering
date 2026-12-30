@@ -90,6 +90,9 @@ tags (`git pull --tags`), then run from the repo:
 | `.workflow-version` | Leaves it alone once it exists |
 | `.tech-decisions.yml`, `AGENTS.md`, `.claude/settings.json`, `.llm/` | Never touches them. It names any block the engine reads that `.tech-decisions.yml` lacks |
 
+To set up or convert a repo with a version that isn't released yet, see
+[Trying an unreleased version](../workflow/README.md#trying-an-unreleased-version).
+
 Update refuses to run from a framework checkout older than the version the repo uses. Files are
 recognised from the framework's git history, so use a full clone.
 

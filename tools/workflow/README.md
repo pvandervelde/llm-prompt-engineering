@@ -758,6 +758,28 @@ Read the release notes for new settings, and copy the ones you want from
 When `doctor` says that a script in `tools/workflow/` doesn't belong to the engine, pull the
 framework (with `--tags`) and run `bootstrap-ai-repo.sh update` (or `.ps1`) from your repository.
 
+### Trying an unreleased version
+
+To test a change to the framework in your repository before it is released, use its commit id. The
+commit must be pushed to GitHub, but its branch doesn't need to be merged.
+
+1. Check out that commit in a full clone of the framework.
+2. On a new branch in your repository, write the commit id to `.workflow-version`:
+
+   ```bash
+   git -C <framework checkout> rev-parse HEAD > .workflow-version
+   ```
+
+   In Windows PowerShell 5.1, replace `> .workflow-version` with
+   `| Set-Content -Encoding ascii .workflow-version`: `>` writes UTF-16, which Bash can't read.
+3. If the scripts aren't in your repository yet, or it has a copied engine, run
+   `bootstrap-ai-repo.sh` or `bootstrap-ai-repo.sh update` (or `.ps1`). It keeps the version you wrote.
+   Without step 2 it would use the newest release.
+4. Run `doctor` and `check`, then push the branch so that your CI downloads the engine too.
+
+Once the change is released, replace the commit id with the release. Renovate doesn't update a commit
+id, so a repository left on one stays there.
+
 ### From a copied engine
 
 Repositories set up before v0.10.0 contain a copy of the engine, listed in

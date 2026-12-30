@@ -65,15 +65,49 @@ Before submitting changes:
    pass/fail summary, and writes one log per check to `.llm/check/`. A check whose tool is
    missing is reported as skipped; CI uses `--strict`, which treats a skip as a failure
 2. Test any new prompts with your preferred LLM tool
+3. Try engine and bootstrap changes in a real repository: see
+   [Trying an unreleased version](./tools/workflow/README.md#trying-an-unreleased-version)
 
 ## Submitting Changes
 
 1. Create a meaningful commit message
-2. Push to your fork
-3. Create a pull request with:
+2. Add a note for users of the workflow in `.changeset/<name>.md`, in the same form as the ones there
+3. Push to your fork
+4. Create a pull request with:
+   - A title that follows [Conventional Commits](https://www.conventionalcommits.org/)
    - Clear description of what you changed
    - Why the change is needed
    - Any testing you performed
+
+The title decides the next version and becomes the line in the release notes, so it must agree with
+the bump in the changeset:
+
+| Title | Changeset | For |
+|---|---|---|
+| `feat: ...` | `minor` | A new command, option or opt-in gate |
+| `fix: ...` | `patch` | A bug fix |
+| `feat!: ...` or `fix!: ...` | `major` | Anything that breaks a repository using the workflow. [Version numbers](./docs/design/engine-distribution.md#version-numbers) lists what counts |
+| `docs: ...`, `chore: ...`, `ci: ...`, `test: ...` | `patch` | Everything else. Doesn't cause a release by itself |
+
+The release app reads commit messages, so commits that reach `master` need the same form. It doesn't
+read changesets yet ([release_regent#208](https://github.com/pvandervelde/release_regent/issues/208)).
+
+## Making a Release
+
+For maintainers. The release-regent app keeps a pull request open, titled `chore(release): <version>`,
+with the next version and its changelog. Nothing is released until you merge it.
+
+1. For a change to the engine or the bootstrap scripts,
+   [try the commit in another repository](./tools/workflow/README.md#trying-an-unreleased-version).
+2. Check that the version in the pull request fits the changes.
+3. On the pull request's branch, move the notes under `[Unreleased]` in `CHANGELOG.md` into the new
+   version's section. Do this last: the app rewrites the file whenever another pull request merges.
+4. Merge it when `ci-result` passes. The app creates the tag and the GitHub release.
+5. Check that the release is published and not a draft, because Renovate ignores drafts.
+
+Other repositories don't change until they update their `.workflow-version`. Never move or delete a
+release tag, because machines that already downloaded it keep the old copy. To fix a bad release,
+make a new one.
 
 ## Questions?
 
