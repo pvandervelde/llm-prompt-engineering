@@ -52,6 +52,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
 start shell-scripts check_shell_scripts
 start copilot-agents ./scripts/sync-copilot-agents.sh --check
 start hooks bash tools/workflow/test/test-hooks.sh
+start shim-bash bash tools/ai-bootstrap/test/test-shim.sh
 if [ "$WINDOWS" -eq 0 ]; then
   start workflow-bash bash tools/workflow/test/test-workflow.sh
   start install-bash bash tools/ai-bootstrap/test/test-install.sh
@@ -62,6 +63,7 @@ fi
 
 if command -v pwsh >/dev/null 2>&1; then
   start install-pwsh pwsh -NoProfile -File tools/ai-bootstrap/test/test-install.ps1
+  start shim-pwsh pwsh -NoProfile -File tools/ai-bootstrap/test/test-shim.ps1
   if pwsh -NoProfile -Command 'if (-not (Get-Module -ListAvailable powershell-yaml)) { exit 1 }' >/dev/null 2>&1; then
     start workflow-pwsh pwsh -NoProfile -File tools/workflow/test/test-workflow.ps1
     start bootstrap-pwsh pwsh -NoProfile -File tools/ai-bootstrap/test/test-bootstrap.ps1
@@ -71,6 +73,7 @@ if command -v pwsh >/dev/null 2>&1; then
   fi
 else
   skip install-pwsh "pwsh not installed"
+  skip shim-pwsh "pwsh not installed"
   skip workflow-pwsh "pwsh not installed"
   skip bootstrap-pwsh "pwsh not installed"
 fi
