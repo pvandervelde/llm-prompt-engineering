@@ -1,8 +1,8 @@
 # Design and Security Checklists
 
 Questions and controls that belong to the whole system, so no single task raises them. Agents
-read this file from the repo it was bootstrapped into. Add your own rows at the end of a table;
-never renumber or reuse an id.
+read this file with `workflow doc checklists`. It comes with the engine, so new rows are added here,
+at the end of a table; never renumber or reuse an id.
 
 ## Design questions
 

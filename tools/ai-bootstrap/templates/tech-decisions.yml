@@ -1,6 +1,6 @@
 # Technology Decisions and Standards
 # Read by the workflow engine and the agents. This file is yours: init creates it
-# from a template, and update never changes it. See tools/workflow/files.md.
+# from a template, and update never changes it. See: workflow.sh doc files
 
 # Detected languages
 languages: []
@@ -81,7 +81,7 @@ toolchains:
     structural_search: "ast-grep --lang typescript"
     test_paths:        ["**/*.test.ts", "**/*.spec.ts", "tests/"]
 
-# What `workflow check` runs, by toolchain key (see tools/workflow/README.md).
+# What `workflow check` runs, by toolchain key (see: workflow.sh doc readme).
 # CI should call `bash tools/workflow/workflow.sh check` rather than repeat these.
 # A listed name whose command is null fails: remove the name instead.
 # `stubs` is built in: every stub must carry STUB(<issue id>).

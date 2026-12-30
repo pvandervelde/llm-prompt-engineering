@@ -432,7 +432,7 @@ step_controls() {
     /^\| *CTRL-/ { for (i = 2; i <= 5; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i); printf "%s\x01%s\x01%s\n", $2, $4, $5 }
   ' "$file")
   if [ -z "$rows" ]; then
-    [ "$release" -eq 0 ] || step_fail security-controls "no CTRL- rows in docs/spec/security-controls.md; see tools/workflow/checklists.md"
+    [ "$release" -eq 0 ] || step_fail security-controls "no CTRL- rows in docs/spec/security-controls.md; see workflow doc checklists"
     return 0
   fi
   [ ! -f "$ROOT_DIR/.llm/tasks.md" ] || records=$(tasks_records "$ROOT_DIR/.llm/tasks.md")

@@ -7,7 +7,7 @@
 # architect.md writes both forms together on every new assertion, so this
 # script has nothing left to do.
 #
-# Usage: bash tools/workflow/migrate-assertions.sh [path/to/assertions.md]
+# Usage: workflow.sh migrate-assertions [path/to/assertions.md]
 # Defaults to docs/spec/assertions.md at the repo root.
 set -euo pipefail
 

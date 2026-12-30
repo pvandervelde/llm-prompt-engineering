@@ -395,7 +395,7 @@ function Invoke-ControlStep {
     $rows = @()
     if (Test-Path $path) { $rows = @(Get-Content $path | Where-Object { $_ -cmatch '^\| *CTRL-' }) }
     if ($rows.Count -eq 0) {
-        if ($Release) { Add-StepFailure "security-controls" "no CTRL- rows in docs/spec/security-controls.md; see tools/workflow/checklists.md" }
+        if ($Release) { Add-StepFailure "security-controls" "no CTRL- rows in docs/spec/security-controls.md; see workflow doc checklists" }
         return
     }
     $records = @(Get-TaskRecords -Root $script:StepRoot)

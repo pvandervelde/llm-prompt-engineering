@@ -20,6 +20,10 @@ param(
 $ErrorActionPreference = "Stop"
 Import-Module powershell-yaml -ErrorAction Stop
 
+# The engine's own files are found from here. The repository it works on never
+# is: that comes from git and the current directory (see Get-RepoRoot).
+$EngineRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
+
 . (Join-Path $PSScriptRoot "lib/State.ps1")
 . (Join-Path $PSScriptRoot "lib/Run.ps1")
 . (Join-Path $PSScriptRoot "lib/Gates.ps1")
@@ -42,11 +46,17 @@ function Get-RepoRoot {
     return $root.Trim()
 }
 
+# The repository's own pipeline file if it has one, else the engine's.
+function Get-PipelinesPath {
+    param([string]$Root)
+    $own = Join-Path $Root "workflow/pipelines.yml"
+    if (Test-Path $own) { return $own }
+    return Join-Path $EngineRoot "workflow/pipelines.yml"
+}
+
 function Get-PipelinesData {
     param([string]$Root)
-    $path = Join-Path $Root "workflow/pipelines.yml"
-    if (-not (Test-Path $path)) { Fail "workflow/pipelines.yml not found" }
-    return ConvertFrom-Yaml (Get-Content $path -Raw)
+    return ConvertFrom-Yaml (Get-Content (Get-PipelinesPath $Root) -Raw)
 }
 
 function Get-PipelineBlock {
@@ -924,7 +934,19 @@ function Invoke-TasksNext {
     [PSCustomObject]@{ task = $null; reason = $reason } | ConvertTo-Json -Compress
 }
 
+# Prints one of the documents that come with the engine.
+function Invoke-Doc {
+    param([string[]]$ArgList)
+    $name = if ($ArgList) { $ArgList[0] } else { "" }
+    if ($name -cnotin @("readme", "checklists", "files")) { Fail "doc: usage: workflow.ps1 doc <readme|checklists|files>" }
+    if ($name -ceq "readme") { $name = "README" }
+    Get-Content (Join-Path $PSScriptRoot "$name.md") -Encoding UTF8
+}
+
 $script:FailMessage = $null
+$exitCode = 0
+# Set by the script in the repository that downloaded this engine.
+if ($env:WORKFLOW_ENGINE_VERSION -and $Command -cin @("check", "run", "doctor")) { Write-Note "workflow: engine $env:WORKFLOW_ENGINE_VERSION" }
 try {
     switch ($Command) {
         "init" { Invoke-Init -ArgList $Rest }
@@ -942,6 +964,9 @@ try {
             Invoke-TasksNext
         }
         "tier" { Invoke-Tier -ArgList $Rest }
+        "doc" { Invoke-Doc -ArgList $Rest }
+        "hook" { Fail "hook: hooks run in Bash on every system; use tools/workflow/hook.sh" }
+        "migrate-assertions" { $options = @($Rest | Where-Object { $_ }); $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot "migrate-assertions.ps1") @options; $exitCode = $LASTEXITCODE }
         default { Fail "unknown command: $Command" }
     }
 } catch {
@@ -950,4 +975,4 @@ try {
     exit 1
 }
 # A stale $LASTEXITCODE (git grep returns 1 for "no matches") must not leak out.
-exit 0
+exit $exitCode

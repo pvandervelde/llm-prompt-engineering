@@ -6,10 +6,10 @@
     Mirrors bootstrap-ai-repo.sh. See README.md in this directory. Run it from
     anywhere inside the repository to configure.
 .PARAMETER Command
-    init (default) adds whatever is missing. update brings framework files up
-    to date.
+    init (default) adds whatever is missing. update brings these scripts and
+    hooks up to date.
 .PARAMETER DiscardLocal
-    With update: replace engine files even if they were changed locally.
+    With update: replace workflow files even if they were changed locally.
 .PARAMETER Force
     Old name for update.
 .EXAMPLE
@@ -50,6 +50,8 @@ if ($DiscardLocal -and $Command -ne "update") { Stop-Bootstrap "-DiscardLocal on
 # directory, never from this script's location (see AGENTS.md).
 $scriptDir = $PSScriptRoot
 $frameworkRoot = (Resolve-Path (Join-Path $scriptDir "../..")).Path
+$versionFile = ".workflow-version"
+# Written by older versions, which copied the whole engine into the repository.
 $lockPath = "tools/workflow/framework.lock"
 $toplevel = Invoke-GitQuiet rev-parse --show-toplevel
 if (-not $toplevel) { Stop-Bootstrap "not in a git repository; run git init first" }
@@ -57,22 +59,18 @@ $root = (Resolve-Path $toplevel).Path
 if ($root -eq $frameworkRoot) { Stop-Bootstrap "this is the framework's own repository; run it from the repository you want to set up" }
 
 # ---- managed files -----------------------------------------------------------
-# engine: never edited in a project, replaced by update.
-# shared: may be customised; update replaces it only while it is unchanged.
+# shim: runs the engine named in .workflow-version. Never edited in a project,
+#       replaced by update.
+# hooks: may be customised; update replaces one only while it is unchanged.
+# The engine itself is downloaded, not copied: see docs/design/engine-distribution.md.
 
-$engineFiles = @(
-    "tools/workflow/workflow.sh", "tools/workflow/workflow.ps1", "tools/workflow/hook.sh",
-    "tools/workflow/migrate-assertions.sh", "tools/workflow/migrate-assertions.ps1",
-    "tools/workflow/README.md", "tools/workflow/checklists.md", "tools/workflow/files.md")
-$libNames = [string[]]@(Get-ChildItem (Join-Path $frameworkRoot "tools/workflow/lib") -Force | ForEach-Object { $_.Name })
-[Array]::Sort($libNames, [StringComparer]::Ordinal)  # same order as the bash version
-$engineFiles += @($libNames | ForEach-Object { "tools/workflow/lib/$_" })
+$shimFiles = @("tools/workflow/workflow.sh", "tools/workflow/workflow.ps1", "tools/workflow/hook.sh")
 $hookFiles = @(".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push")
-$managedFiles = $engineFiles + "workflow/pipelines.yml" + $hookFiles
 
 function Get-SourcePath {
     param([string]$Path)
     if ($Path -like ".githooks/*") { return Join-Path $scriptDir "templates/hooks/$(Split-Path -Leaf $Path)" }
+    if ($Path -like "tools/workflow/*") { return Join-Path $scriptDir "templates/shim/$(Split-Path -Leaf $Path)" }
     return Join-Path $frameworkRoot $Path
 }
 
@@ -91,8 +89,11 @@ function Test-Present {
 # A symlink planted in the framework's tree could copy any file this user can
 # read into the repository, so none is ever followed.
 function Assert-Sources {
-    if (Test-Link (Join-Path $frameworkRoot "tools/workflow/lib")) { Stop-Bootstrap "refusing to follow symlink: tools/workflow/lib" }
-    foreach ($f in $managedFiles) {
+    foreach ($f in @("shim", "hooks")) {
+        $dir = Join-Path $scriptDir "templates/$f"
+        if (Test-Link $dir) { Stop-Bootstrap "refusing to follow symlink: $dir" }
+    }
+    foreach ($f in $shimFiles + $hookFiles) {
         $src = Get-SourcePath $f
         if (Test-Link $src) { Stop-Bootstrap "refusing to follow symlink: $src" }
         if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Stop-Bootstrap "the framework checkout is incomplete: $src is missing" }
@@ -129,7 +130,12 @@ function Write-TextFile {
 }
 
 # Hashes go through git so a CRLF checkout compares equal to an LF one.
-function Get-NewHash { param([string]$Path) return Invoke-GitQuiet -C $root hash-object "--path=$Path" (Get-SourcePath $Path) }
+# Nothing for a file the framework no longer has.
+function Get-NewHash {
+    param([string]$Path)
+    $src = Get-SourcePath $Path
+    if (Test-Path -LiteralPath $src) { return Invoke-GitQuiet -C $root hash-object "--path=$Path" $src }
+}
 function Get-LocalHash { param([string]$Path) return Invoke-GitQuiet -C $root hash-object -- $Path }
 
 $script:lockHashes = @{}
@@ -156,16 +162,20 @@ function Test-Unchanged {
     return ($null -ne (Invoke-GitQuiet -C $frameworkRoot cat-file -e $have))
 }
 
-function Write-Lock {
-    $commit = Invoke-GitQuiet -C $frameworkRoot rev-parse HEAD
-    if (-not $commit) { $commit = "unknown" }
-    $lines = @(
-        "# Written by bootstrap-ai-repo. Commit it, don't edit it: ``workflow doctor`` compares files with it.",
-        "framework $commit")
-    # A hook that was installed and then removed stays listed, so that update can
-    # tell it from a new one and doesn't bring it back.
-    foreach ($f in $managedFiles) { if ((Test-Present $f) -or ($hookFiles -contains $f -and $script:lockHashes[$f])) { $lines += "$(Get-NewHash $f) $f" } }
-    Write-TextFile $lockPath (($lines -join "`n") + "`n")
+# The newest release in this checkout. The repository starts on that one, so it
+# must be a release that works with the scripts installed here.
+$script:release = ""
+function Find-Release {
+    $script:release = Invoke-GitQuiet -C $frameworkRoot describe --tags --abbrev=0 --match "v[0-9]*" HEAD
+    if ($script:release -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -and
+        $null -ne (Invoke-GitQuiet -C $frameworkRoot cat-file -e "$($script:release):tools/ai-bootstrap/templates/shim/workflow.sh")) { return }
+    $old = if ($script:release) { " ($($script:release) is too old)" } else { "" }
+    Stop-Bootstrap "this framework checkout has no release to use$old; run in ${frameworkRoot}: git pull --tags"
+}
+
+function Write-Version {
+    Write-TextFile $versionFile "$($script:release)`n"
+    Write-Added "$versionFile ($($script:release))"
 }
 
 # Claude Code reads its hooks from a settings file that belongs to the project,
@@ -245,18 +255,16 @@ function Add-Hooks {
 function Invoke-BootstrapInit {
     Write-Step "Setting up $root"
     if ((Test-Present "tools/workflow/workflow.sh") -or (Test-Present "tools/workflow/workflow.ps1")) {
-        Write-Line "kept     the workflow engine; run update to bring it up to date"
+        Write-Line "kept     tools/workflow/; run update to bring it up to date"
     } else {
-        foreach ($f in $engineFiles) {
+        foreach ($f in $shimFiles) {
             if (Test-Present $f) { Stop-Bootstrap "$f already exists and is not the framework's; move it, then run init again" }
         }
+        if (-not (Test-Present $versionFile)) { Find-Release }
         Add-Hooks
-        foreach ($f in $engineFiles) { Install-ManagedFile $f }
-        Write-Added "tools/workflow/ (the workflow engine)"
-        if (Test-Present "workflow/pipelines.yml") { Write-Line "kept     workflow/pipelines.yml" }
-        else { Install-ManagedFile "workflow/pipelines.yml"; Write-Added "workflow/pipelines.yml" }
-        Write-Lock
-        Write-Added $lockPath
+        foreach ($f in $shimFiles) { Install-ManagedFile $f }
+        Write-Added "tools/workflow/ (runs the workflow engine)"
+        if (Test-Present $versionFile) { Write-Line "kept     $versionFile" } else { Write-Version }
     }
     Add-TechDecisions
     Add-ProjectFile "AGENTS.md" "AGENTS.md"
@@ -265,55 +273,98 @@ function Invoke-BootstrapInit {
     Add-ProjectFile ".claude/settings.json" "claude-settings.json"
     Write-ClaudeHooksNote
     Invoke-WorkflowDoctor
-    Write-Step "tools/workflow/files.md explains each file. Review them, then commit."
+    Write-Step "``./tools/workflow/workflow.ps1 doc files`` explains each file. Review them, then commit."
 }
 
 # ---- update ------------------------------------------------------------------
+
+# The files of a copied engine that are still here. framework.lock lists what was
+# installed; the rest is for repositories from before it existed.
+function Get-CopiedFiles {
+    $names = @("README.md", "checklists.md", "files.md", "migrate-assertions.sh", "migrate-assertions.ps1") | ForEach-Object { "tools/workflow/$_" }
+    $names += @($script:lockHashes.Keys | Where-Object { $_ -cmatch '^tools/workflow/(lib/)?[A-Za-z0-9_-][A-Za-z0-9._-]*$' })
+    $names += @(Get-ChildItem (Join-Path $root "tools/workflow/lib") -Force -ErrorAction SilentlyContinue | ForEach-Object { "tools/workflow/lib/$($_.Name)" })
+    $names = [string[]]@($names | Select-Object -Unique | Where-Object { $shimFiles -cnotcontains $_ -and (Test-Present $_) })
+    [Array]::Sort($names, [StringComparer]::Ordinal)  # same order as the bash version
+    return $names
+}
+
+# Refuses to go back to older scripts than the repository has.
+function Assert-Checkout {
+    $used = $script:lockCommit
+    if (Test-Present $versionFile) { $used = "$(Get-Content (Join-Path $root $versionFile) -TotalCount 1)".TrimEnd() }
+    if ($used -cnotmatch '^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$') { return }
+    $commit = Invoke-GitQuiet -C $frameworkRoot rev-parse --verify "$used^{commit}"
+    if ($commit) {
+        if ($commit -ceq (Invoke-GitQuiet -C $frameworkRoot rev-parse HEAD)) { return }
+        if ($null -eq (Invoke-GitQuiet -C $frameworkRoot merge-base --is-ancestor HEAD $commit)) { return }
+    } elseif (-not $used.StartsWith("v")) { return }  # an engine copied from a local commit can be unknown here; a release can't
+    Stop-Bootstrap "your framework checkout is older than the version this repository uses; run in ${frameworkRoot}: git pull --tags"
+}
 
 function Invoke-BootstrapUpdate {
     if (-not ((Test-Present "tools/workflow/workflow.sh") -or (Test-Present "tools/workflow/workflow.ps1"))) {
         Stop-Bootstrap "the workflow is not set up here; run init first"
     }
     Read-Lock
-    $head = Invoke-GitQuiet -C $frameworkRoot rev-parse HEAD
-    if ($script:lockCommit -and $head -and $script:lockCommit -cne $head -and
-        $null -ne (Invoke-GitQuiet -C $frameworkRoot merge-base --is-ancestor HEAD $script:lockCommit)) {
-        Stop-Bootstrap "your framework checkout is older than the version this repository uses; pull it first"
+    Assert-Checkout
+    # Files are removed below, so they must really be in this repository.
+    foreach ($f in @("tools", "tools/workflow", "tools/workflow/lib", "workflow")) {
+        if (Test-Link (Join-Path $root $f)) { Stop-Bootstrap "refusing to follow symlink: $f" }
     }
+    $hasLock = Test-Present $lockPath
+    $convert = $hasLock -or -not (Test-Present $versionFile)
+    if (-not (Test-Present $versionFile)) { Find-Release }
+    # Once converted, a file with one of those names is the repository's own.
+    $copied = @(if ($convert) { Get-CopiedFiles })
 
-    # Nothing is written until every engine file is known to be safe to replace,
-    # so a refused update never leaves a mix of versions behind.
-    $changed = @($engineFiles | Where-Object { (Test-Present $_) -and -not (Test-Unchanged $_) })
+    # Nothing is written until every file is known to be safe to replace or
+    # remove, so a refused update never leaves a mix of versions behind.
+    $changed = @($shimFiles + $copied | Where-Object { (Test-Present $_) -and -not (Test-Unchanged $_) })
     if ($changed.Count -gt 0 -and -not $DiscardLocal) {
-        [Console]::Error.WriteLine("These engine files have local changes, so nothing was updated:")
+        [Console]::Error.WriteLine("These workflow files have local changes, so nothing was updated:")
         foreach ($f in $changed) { [Console]::Error.WriteLine("  $f") }
-        [Console]::Error.WriteLine("See the differences with: git diff --no-index <file> $frameworkRoot/<file>")
+        [Console]::Error.WriteLine("The originals are in $frameworkRoot, or in its git history")
         [Console]::Error.WriteLine("Move the changes into the framework, or drop them with: update -DiscardLocal")
         exit 1
     }
 
     Write-Step "Updating $root"
     $added = 0; $updated = 0
-    foreach ($f in $managedFiles) {
+    if ($convert) {
+        Write-Line "The engine is no longer copied into the repository: $versionFile names the release to download."
+        if (-not (Test-Present $versionFile)) { Write-Version }
+    }
+    foreach ($f in $shimFiles + $hookFiles) {
         if (-not (Test-Present $f)) {
-            # A hook is added only when it is new and the repository uses ours.
-            if (($hookFiles -contains $f) -and (-not (Test-Present ".githooks/pre-commit") -or $script:lockHashes[$f])) { continue }
+            # A hook is added only when it is new and the repository uses ours. The
+            # list of what was installed tells a new one from one that was removed.
+            if (($hookFiles -contains $f) -and (-not (Test-Present ".githooks/pre-commit") -or -not $hasLock -or $script:lockHashes[$f])) { continue }
             Install-ManagedFile $f; Write-Added $f; $added++
             continue
         }
-        $new = Get-NewHash $f
-        if ((Get-LocalHash $f) -ceq $new) { continue }
-        if (($engineFiles -contains $f) -or (Test-Unchanged $f)) {
+        if ((Get-LocalHash $f) -ceq (Get-NewHash $f)) { continue }
+        if (($shimFiles -contains $f) -or (Test-Unchanged $f)) {
             Install-ManagedFile $f; Write-Line "updated  $f"; $updated++
-        } elseif ($script:lockHashes[$f] -ceq $new) {
-            Write-Line "kept     $f (yours; the framework's version has not changed)"
         } else {
-            Write-Line "kept     $f (yours, but the framework's version changed; merge what you need)"
+            Write-Line "kept     $f (yours; it differs from the framework's)"
             Write-Line "         git diff --no-index $f $(Get-SourcePath $f)"
         }
     }
-    Write-Lock
-    Write-Line "$updated updated, $added added; your settings were not touched"
+    if ($convert) {
+        if (Test-Present "workflow/pipelines.yml") {
+            if (Test-Unchanged "workflow/pipelines.yml") { $copied += "workflow/pipelines.yml" }
+            else { Write-Line "kept     workflow/pipelines.yml (yours; it is used instead of the engine's)" }
+        }
+        foreach ($f in $copied) { Remove-Item -LiteralPath (Join-Path $root $f) -Force; Write-Line "removed  $f" }
+        if ($hasLock) { Remove-Item -LiteralPath (Join-Path $root $lockPath) -Force }
+        foreach ($f in @("tools/workflow/lib", "workflow")) {
+            $dir = Join-Path $root $f
+            if ((Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force).Count -eq 0) { Remove-Item -LiteralPath $dir }
+        }
+    }
+    Write-Line "$updated updated, $added added, $($copied.Count) removed; your settings were not touched"
+    Write-Line "This repository uses engine $(Get-Content (Join-Path $root $versionFile) -TotalCount 1). To change that, edit $versionFile or let Renovate do it."
 
     if (Test-Present ".tech-decisions.yml") {
         $template = Join-Path $scriptDir "templates/tech-decisions.yml"

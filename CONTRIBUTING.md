@@ -14,6 +14,7 @@ Thank you for your interest in contributing to this project! This guide will hel
 - **`workflow/`**: `pipelines.yml` — the declarative pipeline schema the workflow engine reads
 - **`tools/workflow/`**: The `workflow` CLI engine (PowerShell and Bash) that drives phase sequencing and gating
 - **`tools/ai-bootstrap/`**: Global installer (`install.sh`/`.ps1`) and per-repo bootstrap scripts (`bootstrap-ai-repo.*`)
+- **`renovate/`**: Preset that lets Renovate update `.workflow-version` in other repositories
 - **`scripts/`**: This repository's own scripts, such as `check.sh`. Never distributed, unlike `tools/`
 - **`prompts/`**: Reusable prompt templates for repository analysis and group review
 - **`catalog/`**: Codebase catalog generator (symbol index for agents)

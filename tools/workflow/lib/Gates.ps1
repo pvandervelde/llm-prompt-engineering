@@ -87,7 +87,7 @@ function Test-GateAssertionCoverage {
     $checked = 0; $ok = $true
     foreach ($a in $records) {
         if ($a.status -ceq "no-block") {
-            Add-Content $Log "$($a.id): no yaml block, so it can't be checked; run tools/workflow/migrate-assertions"
+            Add-Content $Log "$($a.id): no yaml block, so it can't be checked; run workflow migrate-assertions"
             $ok = $false; continue
         }
         if ($a.status -ceq "deprecated") { continue }

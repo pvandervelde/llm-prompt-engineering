@@ -11,9 +11,10 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-WORKFLOW_SH="${REPO_ROOT}/tools/workflow/workflow.sh"
+SHIM_DIR="${REPO_ROOT}/tools/ai-bootstrap/templates/shim"
 PIPELINES_YML="${REPO_ROOT}/workflow/pipelines.yml"
-LIB_DIR="${REPO_ROOT}/tools/workflow/lib"
+# The scratch repositories get the scripts a real one has; those run this engine.
+export WORKFLOW_ENGINE_DIR="$REPO_ROOT"
 
 unset GITHUB_BASE_REF  # set when this suite runs in a pull request
 
@@ -73,15 +74,14 @@ run:
 TD
 }
 
-# Sets up a fresh scratch git repo at $1 with workflow.sh + pipelines.yml copied in.
+# Sets up a fresh scratch git repo at $1 set up as bootstrap does, with a pipelines.yml of its own.
 new_scratch() {
   local dir="$1"
   rm -rf "$dir"
   mkdir -p "$dir/workflow" "$dir/tools/workflow" "$dir/docs/spec" "$dir/.llm/spec-review"
   cp "$PIPELINES_YML" "$dir/workflow/pipelines.yml"
-  cp -r "$LIB_DIR" "$dir/tools/workflow/lib"
-  cp "$WORKFLOW_SH" "$dir/tools/workflow/workflow.sh"
-  chmod +x "$dir/tools/workflow/workflow.sh"
+  cp "$SHIM_DIR"/* "$dir/tools/workflow/"
+  echo v1.2.3 > "$dir/.workflow-version"
   good_config "$dir"
   (
     cd "$dir"
@@ -845,10 +845,13 @@ SCR30="$(mktemp -d)"; new_scratch "$SCR30"; DOC_DIR="$SCR30"
 doctor() { DOC_ERR=$(cd "$DOC_DIR" && bash tools/workflow/workflow.sh doctor "$@" 2>&1 >"$DOC_DIR/.llm/doctor.out"); DOC_CODE=$?; DOC_OUT=$(cat "$DOC_DIR/.llm/doctor.out"); }
 wf_file() { mkdir -p "$DOC_DIR/.github/workflows"; printf '%b' "$2" > "$DOC_DIR/.github/workflows/$1"; }
 ci_file() { wf_file ci.yml "$1"; }
-write_lock() { { echo "# comment"; echo "framework abc"; (cd "$DOC_DIR" && for f in tools/workflow/workflow.sh workflow/pipelines.yml; do echo "$(git hash-object "$f") $f"; done); } > "$DOC_DIR/tools/workflow/framework.lock"; }
+rm "$SCR30/.workflow-version"
 doctor
-assert_eq "141 no CI configuration fails, no lock file only warns" '1 {"result":"FAIL","failed":["ci"],"warnings":["files"]}' "$DOC_CODE $DOC_OUT"
-write_lock
+assert_eq "141 no CI configuration fails, and so does no version file" '1 {"result":"FAIL","failed":["engine","ci"],"warnings":[]}' "$DOC_CODE $DOC_OUT"
+echo latest > "$SCR30/.workflow-version"
+doctor
+assert_contains "141a a version file that names no release fails" "$DOC_ERR" "FAIL  engine: .workflow-version must hold one release"
+printf 'v1.2.3\r\n' > "$SCR30/.workflow-version"
 ci_file 'steps:\n  - run: make test\n  # bash tools/workflow/workflow.sh check\n'
 doctor
 assert_eq "142 CI that only mentions the check in a comment fails" '1 {"result":"FAIL","failed":["ci"],"warnings":[]}' "$DOC_CODE $DOC_OUT"
@@ -866,10 +869,11 @@ doctor
 assert_contains "146 CI that only runs the fast check warns" "$DOC_ERR" "CI only runs check --fast"
 ci_file 'steps:\n  - run: bash tools/workflow/workflow.sh check\n'
 echo "# edited" >> "$SCR30/tools/workflow/workflow.sh"
-echo "# edited" >> "$SCR30/workflow/pipelines.yml"
 doctor
-assert_eq "147 an edited engine file fails, an edited pipeline does not" '1 {"result":"FAIL","failed":["files"],"warnings":[]}' "$DOC_CODE $DOC_OUT"
-write_lock
+assert_eq "147 a script that isn't the engine's warns" '0 {"result":"WARN","failed":[],"warnings":["engine"]}' "$DOC_CODE $DOC_OUT"
+assert_contains "147a doctor says which engine ran" "$DOC_ERR" "workflow: engine $REPO_ROOT"
+assert_contains "147b and that the repository has its own pipeline" "$DOC_ERR" "runs the application (this repository's own workflow/pipelines.yml)"
+cp "$SHIM_DIR/workflow.sh" "$SCR30/tools/workflow/workflow.sh"
 sed -i 's/agent: "engine"/agent: "Coder"/' "$SCR30/workflow/pipelines.yml"
 sed -i 's/smoke: .*/smoke: null/; s/^  full: .*/  full: [build, lint]/' "$SCR30/.tech-decisions.yml"
 mkdir -p "$SCR30/.githooks"; echo x > "$SCR30/.githooks/pre-commit"
@@ -893,7 +897,7 @@ gh_case unreadable; assert_contains "151 unreadable rules only warn" "$DOC_ERR" 
 # A repository that names the workflow and the job reporting CI, instead of a
 # job that calls `workflow check` (issue #85). None of these pr.yml files
 # mentions `workflow check`: not having to is the point.
-SCR32="$(mktemp -d)"; new_scratch "$SCR32"; DOC_DIR="$SCR32"; write_lock
+SCR32="$(mktemp -d)"; new_scratch "$SCR32"; DOC_DIR="$SCR32"
 # $1 replaces the result job's `if:` line, $2 its `needs:` line, $3 adds a line
 # to the lint job. The defaults live in variables because a `${{ }}` expression
 # cannot be written inside a `${1:-...}` default.
@@ -997,7 +1001,7 @@ echo 'def test_assert_0002_bills(): pass' >> "$SCR32/tests/test_a.py"
 only "$GATE"
 assert_eq "173 the gate passes when tests name every assertion" "PASS|0" "$(json_field "$out" result)|$code"
 printf 'a\0b\nassert_0002\n' > "$SCR32/tests/fixture.bin"
-err=$(cd "$SCR32" && bash tools/workflow/workflow.sh check --only "$GATE" 2>&1 >/dev/null)
+err=$(cd "$SCR32" && bash tools/workflow/workflow.sh check --only "$GATE" 2>&1 >/dev/null | grep -v "^workflow: engine ")
 assert_eq "173b a binary file among the tests makes no noise" "PASS  spec/assertion-coverage" "$err"
 rm "$SCR32/tests/fixture.bin"
 assertion ASSERT-0003 auth "status: deprecated"
@@ -1293,6 +1297,21 @@ sarif ""
 (cd "$SCR35" && git add -f out/scan.sarif && git commit -q -m scan)
 sec
 assert_contains "236 a committed scan report fails" "$LOG" "is committed"
+
+echo
+echo "Tier 17 - what comes with the engine"
+
+SCR36="$(mktemp -d)"; new_scratch "$SCR36"; rm -r "$SCR36/workflow"
+out=$(wf "$SCR36" init --task t1 --pipeline software)
+assert_eq "237 without a pipeline file the engine's own is used" "SPEC_REVIEW_GATE" "$(json_field "$out" phase)"
+assert_eq "238 doc prints a document" "$(cat "$REPO_ROOT/tools/workflow/checklists.md")" "$(wf "$SCR36" doc checklists)"
+out=$(wf "$SCR36" doc ../workflow); code=$?
+assert_eq "239 and nothing else" '1 {"error":"doc: usage: workflow.sh doc <readme|checklists|files>"}' "$code $out"
+printf '### ASSERT-0001: a\n\n**Module:** m\n**Given** g\n**When** w\n**Then** t\n' > "$SCR36/docs/spec/assertions.md"
+wf "$SCR36" migrate-assertions >/dev/null
+assert_contains "240 migrate-assertions converts the repository's file" "$(cat "$SCR36/docs/spec/assertions.md")" "id: ASSERT-0001"
+out=$(wf "$SCR36" migrate-assertions nosuch.md); code=$?
+assert_eq "241 and passes on a failure" "1" "$code"
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

@@ -4,7 +4,7 @@
 #
 # Usage, from anywhere inside the repository to configure:
 #   bootstrap-ai-repo.sh [init]                    add whatever is missing
-#   bootstrap-ai-repo.sh update [--discard-local]  bring framework files up to date
+#   bootstrap-ai-repo.sh update [--discard-local]  bring these scripts and hooks up to date
 #   bootstrap-ai-repo.sh --force                   old name for update
 set -euo pipefail
 
@@ -13,6 +13,8 @@ set -euo pipefail
 # directory, never from this script's location (see AGENTS.md).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 FRAMEWORK_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+VERSION_FILE=".workflow-version"
+# Written by older versions, which copied the whole engine into the repository.
 LOCK="tools/workflow/framework.lock"
 
 step() { printf '\n%s\n' "$1"; }
@@ -36,22 +38,18 @@ ROOT="$(cd "$ROOT" && pwd -P)"
 [ "$ROOT" != "$FRAMEWORK_ROOT" ] || fail "this is the framework's own repository; run it from the repository you want to set up"
 
 # ---- managed files -----------------------------------------------------------
-# engine: never edited in a project, replaced by update.
-# shared: may be customised; update replaces it only while it is unchanged.
+# shim: runs the engine named in .workflow-version. Never edited in a project,
+#       replaced by update.
+# hooks: may be customised; update replaces one only while it is unchanged.
+# The engine itself is downloaded, not copied: see docs/design/engine-distribution.md.
 
-engine_files() {
-  local f
-  printf '%s\n' tools/workflow/workflow.sh tools/workflow/workflow.ps1 tools/workflow/hook.sh \
-    tools/workflow/migrate-assertions.sh tools/workflow/migrate-assertions.ps1 \
-    tools/workflow/README.md tools/workflow/checklists.md tools/workflow/files.md
-  for f in "$FRAMEWORK_ROOT"/tools/workflow/lib/*; do printf 'tools/workflow/lib/%s\n' "$(basename "$f")"; done | LC_ALL=C sort
-}
-
+SHIM_FILES="tools/workflow/workflow.sh tools/workflow/workflow.ps1 tools/workflow/hook.sh"
 HOOK_FILES=".githooks/pre-commit .githooks/commit-msg .githooks/pre-push"
 
 source_of() {
   case "$1" in
     .githooks/*) printf '%s/templates/hooks/%s' "$SCRIPT_DIR" "$(basename "$1")" ;;
+    tools/workflow/*) printf '%s/templates/shim/%s' "$SCRIPT_DIR" "$(basename "$1")" ;;
     *) printf '%s/%s' "$FRAMEWORK_ROOT" "$1" ;;
   esac
 }
@@ -62,8 +60,10 @@ exists() { [ -e "$ROOT/$1" ] || [ -L "$ROOT/$1" ]; }
 # read into the repository, so none is ever followed.
 check_sources() {
   local f src
-  [ ! -L "$FRAMEWORK_ROOT/tools/workflow/lib" ] || fail "refusing to follow symlink: tools/workflow/lib"
-  for f in $(engine_files) workflow/pipelines.yml $HOOK_FILES; do
+  for f in shim hooks; do
+    [ ! -L "$SCRIPT_DIR/templates/$f" ] || fail "refusing to follow symlink: $SCRIPT_DIR/templates/$f"
+  done
+  for f in $SHIM_FILES $HOOK_FILES; do
     src="$(source_of "$f")"
     [ ! -L "$src" ] || fail "refusing to follow symlink: $src"
     [ -f "$src" ] || fail "the framework checkout is incomplete: $src is missing"
@@ -85,7 +85,8 @@ add_file() {
 }
 
 # Hashes go through git so a CRLF checkout compares equal to an LF one.
-new_hash() { git -C "$ROOT" hash-object --stdin --path="$1" < "$(source_of "$1")"; }
+# Empty for a file the framework no longer has.
+new_hash() { [ ! -f "$(source_of "$1")" ] || git -C "$ROOT" hash-object --stdin --path="$1" < "$(source_of "$1")"; }
 local_hash() { git -C "$ROOT" hash-object -- "$1"; }
 lock_hash() { [ ! -f "$ROOT/$LOCK" ] || awk -v p="$1" '{ sub(/\r$/, "") } $2 == p { print $1; exit }' "$ROOT/$LOCK"; }
 
@@ -99,20 +100,19 @@ is_unchanged() {
     || git -C "$FRAMEWORK_ROOT" cat-file -e "$have" 2>/dev/null
 }
 
-write_lock() {
-  local commit f removed=""
-  # A hook that was installed and then removed stays listed, so that update can
-  # tell it from a new one and doesn't bring it back.
-  for f in $HOOK_FILES; do if ! exists "$f" && [ -n "$(lock_hash "$f")" ]; then removed="$removed $f"; fi; done
-  commit="$(git -C "$FRAMEWORK_ROOT" rev-parse HEAD 2>/dev/null)" || commit="unknown"
-  {
-    echo "# Written by bootstrap-ai-repo. Commit it, don't edit it: \`workflow doctor\` compares files with it."
-    echo "framework $commit"
-    for f in $(engine_files) workflow/pipelines.yml $HOOK_FILES; do
-      if exists "$f" || [[ " $removed " == *" $f "* ]]; then echo "$(new_hash "$f") $f"; fi
-    done
-  } > "$ROOT/$LOCK.tmp"
-  mv "$ROOT/$LOCK.tmp" "$ROOT/$LOCK"
+# The newest release in this checkout. The repository starts on that one, so it
+# must be a release that works with the scripts installed here.
+RELEASE=""
+find_release() {
+  RELEASE="$(git -C "$FRAMEWORK_ROOT" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)" || RELEASE=""
+  [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    && git -C "$FRAMEWORK_ROOT" cat-file -e "$RELEASE:tools/ai-bootstrap/templates/shim/workflow.sh" 2>/dev/null \
+    || fail "this framework checkout has no release to use${RELEASE:+ ($RELEASE is too old)}; run in $FRAMEWORK_ROOT: git pull --tags"
+}
+
+write_version() {
+  printf '%s\n' "$RELEASE" > "$ROOT/$VERSION_FILE"
+  ok "$VERSION_FILE ($RELEASE)"
 }
 
 # Claude Code reads its hooks from a settings file that belongs to the project,
@@ -181,18 +181,16 @@ do_init() {
   local f
   step "Setting up $ROOT"
   if exists tools/workflow/workflow.sh || exists tools/workflow/workflow.ps1; then
-    note "kept     the workflow engine; run update to bring it up to date"
+    note "kept     tools/workflow/; run update to bring it up to date"
   else
-    for f in $(engine_files); do
+    for f in $SHIM_FILES; do
       if exists "$f"; then fail "$f already exists and is not the framework's; move it, then run init again"; fi
     done
+    exists "$VERSION_FILE" || find_release
     add_hooks
-    for f in $(engine_files); do install_file "$f"; done
-    ok "tools/workflow/ (the workflow engine)"
-    if exists workflow/pipelines.yml; then note "kept     workflow/pipelines.yml"
-    else install_file workflow/pipelines.yml; ok "workflow/pipelines.yml"; fi
-    write_lock
-    ok "$LOCK"
+    for f in $SHIM_FILES; do install_file "$f"; done
+    ok "tools/workflow/ (runs the workflow engine)"
+    if exists "$VERSION_FILE"; then note "kept     $VERSION_FILE"; else write_version; fi
   fi
   add_tech_decisions
   add_file AGENTS.md AGENTS.md
@@ -201,54 +199,101 @@ do_init() {
   add_file .claude/settings.json claude-settings.json
   note_claude_hooks
   run_doctor
-  step "tools/workflow/files.md explains each file. Review them, then commit."
+  step "\`bash tools/workflow/workflow.sh doc files\` explains each file. Review them, then commit."
 }
 
 # ---- update ------------------------------------------------------------------
 
-do_update() {
-  local f changed="" locked key added=0 updated=0
-  exists tools/workflow/workflow.sh || exists tools/workflow/workflow.ps1 || fail "the workflow is not set up here; run init first"
+# The files of a copied engine that are still here. $LOCK lists what was
+# installed; the rest is for repositories from before it existed.
+copied_files() {
+  {
+    printf 'tools/workflow/%s\n' README.md checklists.md files.md migrate-assertions.sh migrate-assertions.ps1
+    [ ! -f "$ROOT/$LOCK" ] || awk '{ sub(/\r$/, "") } $2 ~ /^tools\/workflow\/(lib\/)?[A-Za-z0-9_-][A-Za-z0-9._-]*$/ { print $2 }' "$ROOT/$LOCK"
+    (cd "$ROOT" && for f in tools/workflow/lib/*; do echo "$f"; done)
+  } | LC_ALL=C sort -u | while IFS= read -r f; do
+    case " $SHIM_FILES " in *" $f "*) continue ;; esac
+    if exists "$f"; then echo "$f"; fi
+  done
+}
 
-  locked=""
-  [ ! -f "$ROOT/$LOCK" ] || locked="$(awk '{ sub(/\r$/, "") } $1 == "framework" { print $2; exit }' "$ROOT/$LOCK")"
-  if [ -n "$locked" ] && [ "$locked" != "$(git -C "$FRAMEWORK_ROOT" rev-parse HEAD 2>/dev/null)" ] \
-    && git -C "$FRAMEWORK_ROOT" merge-base --is-ancestor HEAD "$locked" 2>/dev/null; then
-    fail "your framework checkout is older than the version this repository uses; pull it first"
+# Refuses to go back to older scripts than the repository has.
+check_checkout() {
+  local used=""
+  if exists "$VERSION_FILE"; then used="$(tr -d '\r' < "$ROOT/$VERSION_FILE" | sed -n 1p)"
+  elif [ -f "$ROOT/$LOCK" ]; then used="$(awk '{ sub(/\r$/, "") } $1 == "framework" { print $2; exit }' "$ROOT/$LOCK")"; fi
+  [[ "$used" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]] || return 0
+  if ! git -C "$FRAMEWORK_ROOT" cat-file -e "$used^{commit}" 2>/dev/null; then
+    # An engine copied from a local commit can be unknown here; a release can't.
+    case "$used" in v*) ;; *) return 0 ;; esac
+  elif [ "$(git -C "$FRAMEWORK_ROOT" rev-parse "$used^{commit}")" = "$(git -C "$FRAMEWORK_ROOT" rev-parse HEAD)" ] \
+    || ! git -C "$FRAMEWORK_ROOT" merge-base --is-ancestor HEAD "$used^{commit}"; then
+    return 0
   fi
+  fail "your framework checkout is older than the version this repository uses; run in $FRAMEWORK_ROOT: git pull --tags"
+}
 
-  # Nothing is written until every engine file is known to be safe to replace,
+do_update() {
+  local f changed="" key added=0 updated=0 removed=0 convert=0 copied=()
+  exists tools/workflow/workflow.sh || exists tools/workflow/workflow.ps1 || fail "the workflow is not set up here; run init first"
+  check_checkout
+  # Files are removed below, so they must really be in this repository.
+  for f in tools tools/workflow tools/workflow/lib workflow; do
+    [ ! -L "$ROOT/$f" ] || fail "refusing to follow symlink: $f"
+  done
+  if ! exists "$VERSION_FILE" || exists "$LOCK"; then convert=1; fi
+  exists "$VERSION_FILE" || find_release
+  while IFS= read -r f; do [ -z "$f" ] || copied+=("$f"); done <<< "$(copied_files)"
+  # Once converted, a file with one of those names is the repository's own.
+  [ "$convert" -eq 1 ] || copied=()
+
+  # Nothing is written until every file is known to be safe to replace or remove,
   # so a refused update never leaves a mix of versions behind.
-  for f in $(engine_files); do
+  for f in $SHIM_FILES ${copied[@]+"${copied[@]}"}; do
     if exists "$f" && ! is_unchanged "$f"; then changed="$changed $f"; fi
   done
   if [ -n "$changed" ] && [ "$DISCARD_LOCAL" -eq 0 ]; then
-    echo "These engine files have local changes, so nothing was updated:" >&2
+    echo "These workflow files have local changes, so nothing was updated:" >&2
     for f in $changed; do echo "  $f" >&2; done
-    echo "See the differences with: git diff --no-index <file> $FRAMEWORK_ROOT/<file>" >&2
+    echo "The originals are in $FRAMEWORK_ROOT, or in its git history" >&2
     echo "Move the changes into the framework, or drop them with: update --discard-local" >&2
     exit 1
   fi
 
   step "Updating $ROOT"
-  for f in $(engine_files) workflow/pipelines.yml $HOOK_FILES; do
+  if [ "$convert" -eq 1 ]; then
+    note "The engine is no longer copied into the repository: $VERSION_FILE names the release to download."
+    exists "$VERSION_FILE" || write_version
+  fi
+  for f in $SHIM_FILES $HOOK_FILES; do
     if ! exists "$f"; then
-      # A hook is added only when it is new and the repository uses ours.
-      case "$f" in .githooks/*) if ! exists .githooks/pre-commit || [ -n "$(lock_hash "$f")" ]; then continue; fi ;; esac
+      # A hook is added only when it is new and the repository uses ours. The
+      # list of what was installed tells a new one from one that was removed.
+      case "$f" in .githooks/*)
+        exists .githooks/pre-commit || continue
+        if [ ! -f "$ROOT/$LOCK" ] || [ -n "$(lock_hash "$f")" ]; then continue; fi ;;
+      esac
       install_file "$f"; ok "$f"; added=$((added + 1))
     elif [ "$(local_hash "$f")" = "$(new_hash "$f")" ]; then
       :
     elif is_unchanged "$f" || case "$f" in tools/workflow/*) true ;; *) false ;; esac; then
       install_file "$f"; note "updated  $f"; updated=$((updated + 1))
-    elif [ "$(lock_hash "$f")" = "$(new_hash "$f")" ]; then
-      note "kept     $f (yours; the framework's version has not changed)"
     else
-      note "kept     $f (yours, but the framework's version changed; merge what you need)"
+      note "kept     $f (yours; it differs from the framework's)"
       note "         git diff --no-index $f $(source_of "$f")"
     fi
   done
-  write_lock
-  note "$updated updated, $added added; your settings were not touched"
+  if [ "$convert" -eq 1 ]; then
+    if ! exists workflow/pipelines.yml; then :
+    elif is_unchanged workflow/pipelines.yml; then copied+=(workflow/pipelines.yml)
+    else note "kept     workflow/pipelines.yml (yours; it is used instead of the engine's)"
+    fi
+    for f in ${copied[@]+"${copied[@]}"}; do rm -f "$ROOT/$f"; note "removed  $f"; removed=$((removed + 1)); done
+    rm -f "$ROOT/$LOCK"
+    rmdir "$ROOT/tools/workflow/lib" "$ROOT/workflow" 2>/dev/null || true
+  fi
+  note "$updated updated, $added added, $removed removed; your settings were not touched"
+  note "This repository uses engine $(sed -n 1p "$ROOT/$VERSION_FILE"). To change that, edit $VERSION_FILE or let Renovate do it."
 
   if exists .tech-decisions.yml; then
     for key in toolchains checks run mutation_targets criticality classify risk_paths; do

@@ -58,13 +58,13 @@ for details.
 
 Separately, run `tools/ai-bootstrap/bootstrap-ai-repo.sh` (`.ps1` on Windows) from inside the repo
 you want to work on. It adds what is missing, overwrites nothing, and lists what is left to do.
-After pulling a newer version of this framework, run it again with `update`. See
+The repo then runs the engine release named in its `.workflow-version`. See
 [tools/ai-bootstrap/README.md](./tools/ai-bootstrap/README.md), and
 [tools/workflow/files.md](./tools/workflow/files.md) for what each file is for.
 
 In a repository that already has code, turn on the CI gates one at a time: see
 [Rolling out](tools/workflow/README.md#rolling-out-in-an-existing-repository). To move a repository to a
-newer version of the framework, see [Upgrading](tools/workflow/README.md#upgrading).
+newer version of the engine, by hand or with Renovate, see [Upgrading](tools/workflow/README.md#upgrading).
 
 ## Use the Agents
 

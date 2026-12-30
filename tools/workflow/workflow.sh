@@ -5,7 +5,10 @@
 # CLI contract. Mirrors workflow.ps1 command-for-command.
 set -euo pipefail
 
+# The engine's own files are found from here. The repository it works on never
+# is: that comes from git and the current directory (see repo_root).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENGINE_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck source=lib/pipeline.sh
 source "${SCRIPT_DIR}/lib/pipeline.sh"
 # shellcheck source=lib/state.sh
@@ -31,8 +34,11 @@ repo_root() {
   git rev-parse --show-toplevel 2>/dev/null || die "not inside a git repository"
 }
 
+# The repository's own pipeline file if it has one, else the engine's.
 pipelines_file() {
-  echo "$(repo_root)/workflow/pipelines.yml"
+  local own
+  own="$(repo_root)/workflow/pipelines.yml"
+  if [ -f "$own" ]; then echo "$own"; else echo "${ENGINE_ROOT}/workflow/pipelines.yml"; fi
 }
 
 json_escape() {
@@ -1007,10 +1013,23 @@ cmd_tasks_next() {
   printf '{"task":null,"reason":"all-done"}\n'
 }
 
+# Prints one of the documents that come with the engine.
+cmd_doc() {
+  case "${1:-}" in
+    readme) cat "${SCRIPT_DIR}/README.md" ;;
+    checklists|files) cat "${SCRIPT_DIR}/$1.md" ;;
+    *) die "doc: usage: workflow.sh doc <readme|checklists|files>" ;;
+  esac
+}
+
 main() {
   local cmd="${1:-}"
-  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|doctor|complete|classify|toolchain|context|tasks|tier> [options]"
+  [ -n "$cmd" ] || die "usage: workflow.sh <init|next|gate|check|run|doctor|complete|classify|toolchain|context|tasks|tier|doc|hook|migrate-assertions> [options]"
   shift
+  # Set by the script in the repository that downloaded this engine.
+  case "$cmd" in
+    check|run|doctor) [ -z "${WORKFLOW_ENGINE_VERSION:-}" ] || echo "workflow: engine ${WORKFLOW_ENGINE_VERSION}" >&2 ;;
+  esac
   case "$cmd" in
     init) cmd_init "$@" ;;
     next) cmd_next "$@" ;;
@@ -1024,6 +1043,9 @@ main() {
     tasks) cmd_tasks "$@" ;;
     context) cmd_context "$@" ;;
     tier) cmd_tier "$@" ;;
+    doc) cmd_doc "$@" ;;
+    hook) exec bash "${SCRIPT_DIR}/hook.sh" "$@" ;;
+    migrate-assertions) exec bash "${SCRIPT_DIR}/migrate-assertions.sh" "$@" ;;
     *) die "unknown command: ${cmd}" ;;
   esac
 }

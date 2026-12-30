@@ -7,6 +7,10 @@ a general YAML parser). Pick whichever matches your shell; both read the same
 `workflow/pipelines.yml` and write the same state-file format, so a task started with one
 can be resumed with the other.
 
+A repository doesn't contain this engine. It has three small scripts in `tools/workflow/` that run
+the release named in its `.workflow-version`; see [Engine version](#engine-version). Without a
+`workflow/pipelines.yml` of its own, a repository uses the engine's.
+
 All commands print one JSON object to stdout. Errors print `{"error": "..."}` and exit
 non-zero. `check` and `run` also print progress to stderr.
 
@@ -442,8 +446,8 @@ active task. Each finding is a line on stderr; stdout has the summary:
 
 | Check | `FAIL` (exit `1`) | `WARN` (exit `0`) |
 |---|---|---|
-| `files` | An engine file is missing, or differs from what bootstrap installed | No `framework.lock` to compare with |
-| `pipeline` | `workflow/pipelines.yml` is missing | The software pipeline has no `RUN` phase |
+| `engine` | `.workflow-version` is missing or names no release, or a script in `tools/workflow/` is missing | A script in `tools/workflow/` isn't the one that belongs to this engine: run `bootstrap-ai-repo update` |
+| `pipeline` | | The software pipeline has no `RUN` phase |
 | `checks` | No toolchain, an empty check list, or a listed check without a command | |
 | `run` | | Neither `run.smoke` nor `run.not_runnable` is set |
 | `ci` | No CI file calls `workflow check`, or its result is ignored with `\|\|`. With a named result job: the workflow or the job is missing, the job has no `if: always()`, or its `needs` leaves another job in that workflow out | Only `check --fast` is called, or the CI file lets a step fail |
@@ -458,6 +462,7 @@ name in it (not from a matrix variable).
 `ci` looks for the command in the CI files themselves. If your CI calls it through another script,
 `doctor` can't see that. It never changes CI: that belongs to your repository or its template.
 `--remote` asks GitHub through your signed-in `gh`; nothing else in the engine uses the network.
+`doctor` also says when the repository has its own pipeline file. It doesn't report a newer release.
 
 If CI runs the checks as separate jobs collected by one result job, name that job in
 `.tech-decisions.yml` instead of adding a job that repeats them:
@@ -553,7 +558,7 @@ isn't `done`/`blocked` and whose every `deps` entry is `done`:
 alongside the prose checkbox it already updated.
 
 If `docs/spec/assertions.md` predates this schema (prose only, no yaml blocks), run
-`tools/workflow/migrate-assertions.ps1`/`.sh` once to back-fill them — idempotent, safe to
+`workflow migrate-assertions` once to back-fill them — idempotent, safe to
 run again on a partially-migrated file.
 
 ### `tier --files-changed <n> [--path <p> ...] [--untested-module <m> ...] [--override <tier>] [--pipeline <name>]`
@@ -585,6 +590,20 @@ weighted composite) and records it on the active pipeline's state file for every
   sequence regardless of tier; it's the *next* `next` call that marks a `skipOnTier`-listed
   phase done without dispatching its agent, before returning what's still pending. Run
   `tier` any time before the phase it should affect is first requested via `next`.
+
+### `doc <readme|checklists|files>`
+
+Prints this manual, the [design and security checklists](checklists.md), or the
+[list of files](files.md) the workflow uses, in the version the repository runs.
+
+### `migrate-assertions [<file>]`
+
+Adds YAML blocks to an assertions file written before they existed (default
+`docs/spec/assertions.md`). Prints text, not JSON.
+
+### `hook <mode>`
+
+What the hooks call, through `tools/workflow/hook.sh`. See [Hooks](#hooks). Bash only.
 
 ## External claims
 
@@ -639,7 +658,8 @@ else. They give early warning; CI is what enforces the checks.
 |---|---|---|
 | An agent edits a file | Claude Code `PreToolUse` | Refuses changes to tests in `GREEN` and `REFACTOR` |
 | The Coder or Refactor agent finishes | Claude Code `SubagentStop` | Runs `check --fast` if there are uncommitted changes, and sends the agent back once if it fails |
-| Commit | `.githooks/pre-commit` | Refuses changes to tests in `GREEN` and `REFACTOR`, whichever tool made them, then runs `check --fast` |
+| Commit | `.githooks/pre-commit` | Looks for secrets, large files and conflict markers. Refuses changes to tests in `GREEN` and `REFACTOR`, whichever tool made them, then runs `check --fast` |
+| Commit | `.githooks/commit-msg` | Refuses a message that says too little |
 | Push | `.githooks/pre-push` | Runs the full `check`, or `check --fast` in `RED` and `GREEN`, where failing tests are expected |
 
 **Frozen tests.** A file counts as a test if it has a usual test name or folder, or matches
@@ -649,6 +669,8 @@ else. They give early warning; CI is what enforces the checks.
 The checks look at the files in your working folder, including changes you haven't staged. Without
 a toolchain nothing is checked, and the hook says so. If your repository has its own hooks, call
 `bash tools/workflow/hook.sh commit` and `bash tools/workflow/hook.sh push` from them.
+
+If the engine can't be downloaded, a commit or push stops. The Claude Code hooks only warn.
 
 ## State file
 
@@ -701,17 +723,53 @@ pipeline's `task/*` branches with a condition on the step:
 Renaming a branch skips it. [Issue #104](https://github.com/pvandervelde/llm-prompt-engineering/issues/104)
 tracks building this into the gate, and making mutation and assertion coverage judge only the change.
 
+## Engine version
+
+`.workflow-version` holds one line: a release such as `v0.10.0`, or a full commit id to try an
+unreleased change. The scripts in `tools/workflow/` download that version once per machine, from
+github.com, and run it. There is no `latest`: the same commit of a repository always runs the same
+engine. `check`, `run` and `doctor` print the version they used on stderr.
+
+| Variable | Effect |
+|---|---|
+| `WORKFLOW_ENGINE_DIR` | Run the engine in this framework checkout, and ignore `.workflow-version`. For working on the framework, and for machines without network access |
+| `WORKFLOW_SOURCE` | Download from this git URL, such as a fork or mirror |
+| `WORKFLOW_CACHE` | Keep engines here. Default: `~/.cache/agent-workflow`, or `%LOCALAPPDATA%\agent-workflow` on Windows. CI can cache this folder; it is safe to delete |
+
 ## Upgrading
 
-1. Pull the framework (a full clone, not a shallow one).
-2. From your repository, run `bootstrap-ai-repo.sh update` (or `.ps1`). It replaces the engine, and
-   stops if you edited it. It keeps your changed pipeline and hooks, and never edits
-   `.tech-decisions.yml`, `AGENTS.md` or `.claude/settings.json`.
-3. Copy new settings you want from `templates/tech-decisions.yml`. Update names some missing blocks,
-   but not the optional `gates`, `modules` or `toolchains.ignore`.
-4. Run `doctor` and `check`, review the diff, and commit it with `tools/workflow/framework.lock`.
+Change `.workflow-version` in a pull request, so your CI tries the new engine before you merge.
+Revert it to go back.
 
-To go back, revert that commit.
+- **Renovate** opens that pull request when it extends this preset:
+
+  ```json
+  {
+    "extends": ["github>pvandervelde/llm-prompt-engineering//renovate/workflow-engine"]
+  }
+  ```
+
+  Don't let it merge by itself: a new engine runs on your developers' machines.
+- **By hand**: edit the line. Dependabot can't update this file.
+
+Read the release notes for new settings, and copy the ones you want from
+`tools/ai-bootstrap/templates/tech-decisions.yml`.
+
+When `doctor` says that a script in `tools/workflow/` doesn't belong to the engine, pull the
+framework (with `--tags`) and run `bootstrap-ai-repo.sh update` (or `.ps1`) from your repository.
+
+### From a copied engine
+
+Repositories set up before v0.10.0 contain a copy of the engine, listed in
+`tools/workflow/framework.lock`. They keep working. To convert one:
+
+1. Pull the framework: a full clone, not a shallow one, with its tags (`git pull --tags`).
+2. From your repository, run `bootstrap-ai-repo.sh update` (or `.ps1`). It writes
+   `.workflow-version`, replaces the scripts and removes the copy. It stops, changing nothing, if you
+   edited the engine. An edited `workflow/pipelines.yml` or hook is kept, and your settings
+   are never changed.
+3. Update the agents on each machine: `install.sh --force`.
+4. Run `check`, review the diff and commit it.
 
 Changes to watch for when upgrading:
 
@@ -731,7 +789,8 @@ bash tools/workflow/test/test-workflow.sh
 pwsh tools/workflow/test/test-workflow.ps1
 ```
 
-`test/test-hooks.sh` does the same for `hook.sh` and the git hooks.
+`test/test-hooks.sh` does the same for `hook.sh` and the git hooks. The scripts that download the
+engine are tested by `tools/ai-bootstrap/test/test-shim.sh` and `.ps1`.
 
 All must report 0 failures before any change to `workflow.ps1`, `workflow.sh`, or either
 `lib/` file is considered done — they're kept in strict scenario-for-scenario parity.

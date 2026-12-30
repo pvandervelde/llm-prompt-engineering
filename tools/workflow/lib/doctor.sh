@@ -14,35 +14,45 @@ doctor_report() {
   esac
 }
 
-# Engine files must match what bootstrap installed. Git does the hashing, so
-# line endings don't matter.
-doctor_files() {
-  local root="$1" lock="$1/tools/workflow/framework.lock" hash path bad=0
-  if [ ! -f "$lock" ]; then
-    doctor_report WARN files "no tools/workflow/framework.lock, so changes to the engine can't be detected; run bootstrap-ai-repo update"
+# .workflow-version names the engine, and three small scripts in the repository
+# start it. They must be the ones this engine came with. Git does the hashing,
+# so line endings don't matter.
+doctor_engine() {
+  local root="$1" file="$1/.workflow-version" shim="$ENGINE_ROOT/tools/ai-bootstrap/templates/shim" version name path old=""
+  if [ ! -f "$file" ]; then
+    doctor_report FAIL engine ".workflow-version is missing; run bootstrap-ai-repo update"
     return 0
   fi
-  while read -r hash path; do
-    path="${path%$'\r'}"
-    case "$path" in tools/workflow/*) ;; *) continue ;; esac
+  version=$(tr -d '\r' < "$file" | sed -E 's/[[:space:]]+$//')
+  if ! [[ "$version" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]]; then
+    doctor_report FAIL engine ".workflow-version must hold one release, such as v1.2.3, or one full commit id"
+    return 0
+  fi
+  for name in workflow.sh workflow.ps1 hook.sh; do
+    path="tools/workflow/$name"
     if [ ! -f "$root/$path" ]; then
-      doctor_report FAIL files "$path is missing"; bad=1
-    elif [ "$(git -C "$root" hash-object -- "$path")" != "$hash" ]; then
-      doctor_report FAIL files "$path was changed in this repository"; bad=1
+      doctor_report FAIL engine "$path is missing; run bootstrap-ai-repo update"
+      return 0
     fi
-  done < "$lock"
-  [ "$bad" -eq 1 ] || doctor_report OK files "the engine is as installed"
+    [ "$(git -C "$root" hash-object -- "$path")" = "$(git -C "$root" hash-object --stdin --path="$path" < "$shim/$name")" ] || old+="${old:+, }$path"
+  done
+  if [ -n "$old" ]; then
+    doctor_report WARN engine "$old differs from the version that belongs to this engine; run bootstrap-ai-repo update"
+  else
+    doctor_report OK engine "this repository uses $version"
+  fi
 }
 
 doctor_pipeline() {
-  local file="$1/workflow/pipelines.yml" block phase
-  if [ ! -f "$file" ]; then doctor_report FAIL pipeline "workflow/pipelines.yml is missing"; return 0; fi
+  local file block phase own=""
+  file="$(pipelines_file)"
+  [ "$file" != "$1/workflow/pipelines.yml" ] || own=" (this repository's own workflow/pipelines.yml)"
   block=$(pl_pipeline_block "$file" software)
   phase=$(pl_phase_block "$block" RUN)
   if [ "$(pl_phase_scalar "$phase" agent)" != "engine" ]; then
-    doctor_report WARN pipeline "the software pipeline has no RUN phase, so nothing proves the application starts"
+    doctor_report WARN pipeline "the software pipeline has no RUN phase, so nothing proves the application starts$own"
   else
-    doctor_report OK pipeline "the software pipeline runs the application"
+    doctor_report OK pipeline "the software pipeline runs the application$own"
   fi
 }
 
@@ -366,7 +376,7 @@ cmd_doctor() {
     esac
   done
   root="$(repo_root)"
-  doctor_files "$root"
+  doctor_engine "$root"
   doctor_pipeline "$root"
   doctor_checks "$root"
   doctor_run "$root"
