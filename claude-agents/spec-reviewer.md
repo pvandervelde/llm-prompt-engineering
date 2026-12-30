@@ -56,7 +56,7 @@ And that nothing uncertain is left unowned:
 
 - Every claim in `docs/spec/assumptions.md` that is still `assumed` is in the `externalRefs` of ≥1 task, and every `externalRefs` entry exists there
 - Every open decision there is named in the Context of a task
-- Every design question in `tools/workflow/checklists.md` has an answer in `docs/spec/cross-cutting.md`
+- Every design question in the output of `./tools/workflow/workflow.sh doc checklists` (or `tools/workflow/checklists.md` if the repository has that file) has an answer in `docs/spec/cross-cutting.md`
 - Every required control there has a row in `docs/spec/security-controls.md`; none is `planned (unassigned)`, and none is planned for a later task than the slice that first exposes what it protects
 
 ### 4. Vocabulary Discipline

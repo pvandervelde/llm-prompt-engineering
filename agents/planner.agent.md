@@ -35,7 +35,7 @@ You are a scope filter. Create minimal task lists that deliver the Thinnest Viab
 ## Project Type Detection
 
 Run `workflow classify --path <the spec file(s) you were handed>` (glob rules live in
-`.tech-decisions.yml`'s `classify:` block — see `tools/workflow/README.md`). `backend` or
+`.tech-decisions.yml`'s `classify:` block — see `./tools/workflow/workflow.sh doc readme`). `backend` or
 `frontend` → software format; `infrastructure` → infrastructure format. `ambiguous` → ask
 the user once, same as before.
 

@@ -6,6 +6,7 @@ tools:
   - Grep
   - Glob
   - Write
+  - Bash
 disallowedTools: Task
 tier: templated
 maxTurns: 30
@@ -148,7 +149,8 @@ error behaviour are the ones to look for.
 ### 7b. Cross-Cutting Questions Check
 
 Compare `docs/spec/cross-cutting.md` and `docs/spec/security-controls.md` with
-`tools/workflow/checklists.md`:
+the output of `./tools/workflow/workflow.sh doc checklists` (or `tools/workflow/checklists.md` if the repository has that file).
+Run no other command.
 
 - A design question with no answer, or an answer that is an intention and not a decision, is
   **Critical**. So is an answer the rest of the bundle contradicts.

@@ -18,16 +18,18 @@ engine, repeat until the engine reports the pipeline done.
 
 Branch resolution, phase sequencing, parallel-stage bookkeeping, gate thresholds, and
 dispatch names are the engine's job (`workflow/pipelines.yml` is the source of truth — see
-`tools/workflow/README.md`), not yours. What's still yours: a one-time read of standards and
+`workflow doc readme`), not yours. What's still yours: a one-time read of standards and
 spec context into the state file, faithfully relaying each subagent's findings to the
 engine and to the human, writing the human-facing summary, and deciding whether an
 `ambiguous`/`ask` result from the engine warrants a question to the human rather than a
 default action.
 
 Every `workflow <command>` below means `./tools/workflow/workflow.sh <command>` (or `.\tools\workflow\workflow.ps1 <command>` on Windows) run from
-the repo root — these are not on `PATH`; they're bootstrapped into the current repo by
-`tools/ai-bootstrap/bootstrap-ai-repo.sh`/`.ps1` (see `tools/workflow/README.md`), the same
-way `.tech-decisions.yml` and `AGENTS.md` are. If `tools/workflow/workflow.sh` doesn't
+the repo root — these are not on `PATH`; the framework's
+`tools/ai-bootstrap/bootstrap-ai-repo.sh`/`.ps1` put that script in the current repo. It runs the
+engine release named in `.workflow-version`, downloading it the first time. Never change that file
+yourself: which version to use is the human's decision. `workflow doc readme` prints the manual
+(in a repo that has `tools/workflow/README.md`, read that file instead). If `tools/workflow/workflow.sh` doesn't
 exist in this repo, stop and tell the human to run the bootstrap script
 (`update` brings an existing setup up to date) before you can proceed — do not try to locate or
 substitute a differently-installed copy of the engine.
@@ -119,7 +121,7 @@ scope turns out materially larger (e.g. REFACTOR reveals a much bigger blast rad
 planned), re-run `workflow tier` with the corrected inputs. A human can move the tier *up*
 at any later gate with `--override`; neither you nor a human can move it down out of
 **elevated** once a `risk_paths` match triggered it — the engine refuses that outright
-(see `tools/workflow/README.md`).
+(see `workflow doc readme`).
 
 The recorded tier controls which phases `workflow next` auto-skips (`AUDIT`/`DOCUMENT`
 today under `minimal` — see `skipOnTier` in `pipelines.yml`). You never decide this
@@ -187,7 +189,7 @@ Loop:
 3. Read the subagent's returned verdict and findings. Run `workflow gate --phase <id>
    --verdict <verdict> [--reason <reason> ...] [--actual <n> --target <n>]`, mapping the
    subagent's findings onto the fixed `pauseWhen` reason vocabulary in
-   `tools/workflow/README.md` (e.g. a Critical security finding → `--reason
+   `workflow doc readme` (e.g. a Critical security finding → `--reason
    critical-finding`; a mutation score below target → `--actual`/`--target`). `<verdict>` is
    `done`, `CLEAR`, `CLEAN`, or `PASS` when the phase succeeded and `BLOCKED` or `FAIL` when it
    did not; pass the subagent's negative verdict through even if no `--reason` fits. An
@@ -238,7 +240,7 @@ the user: what was implemented, test/audit/security evidence, the PR link.
 A defect has escaped when an earlier phase should have caught it: `RUN` or `VERIFY` fails on it, a
 reviewer finds it in the PR, or the task itself fixes a bug in finished work. Once it is fixed, add
 a row to `docs/escaped-defects.md` in the same PR, in the format given under "Escaped defects" in
-`tools/workflow/checklists.md`. Name the earliest phase that had what it needed to see the defect,
+`workflow doc checklists` (or `tools/workflow/checklists.md` if the repo has that file). Name the earliest phase that had what it needed to see the defect,
 not the one that happened to find it. A failure expected at that point, such as a red test, is not
 an escape.
 
