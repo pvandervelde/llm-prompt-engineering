@@ -53,7 +53,9 @@ Run it from anywhere inside the repo you want to set up, new or existing:
 
 - **`.tech-decisions.yml`**, filled in for the languages it finds anywhere in the repo
 - **`AGENTS.md`**, `docs/adr/ADR_TEMPLATE.md` and an empty `.llm/tasks.md`
-- **The workflow engine** in `tools/workflow/`, and `workflow/pipelines.yml`
+- **`.workflow-version`**, which names the newest release in your framework checkout, and three small
+  scripts in `tools/workflow/` that download and run that release. The engine itself isn't copied; see
+  [Engine version](../workflow/README.md#engine-version)
 - **Git hooks** in `.githooks/`, unless the repo already has hooks (`core.hooksPath` or its own
   files in `.git/hooks`), which are left in charge. See [Hooks](../workflow/README.md#hooks)
 - **Claude Code hooks** in `.claude/settings.json`. If that file exists it is left alone, and you
@@ -71,7 +73,10 @@ you may change it.
 
 ## Update a Repo
 
-Pull this framework, then run from the repo:
+To use a newer engine, change `.workflow-version`, by hand or with Renovate: see
+[Upgrading](../workflow/README.md#upgrading). Update is only for the scripts and hooks, which rarely
+change, and for converting a repo that still has a copy of the engine. Pull this framework with its
+tags (`git pull --tags`), then run from the repo:
 
 ```bash
 <framework checkout>/tools/ai-bootstrap/bootstrap-ai-repo.sh update
@@ -79,16 +84,16 @@ Pull this framework, then run from the repo:
 
 | Files | What update does |
 |---|---|
-| Engine (`tools/workflow/`) | Replaces them. If one was edited in the repo, it stops without writing anything and names the file. `--discard-local` (`-DiscardLocal`) replaces it anyway |
-| `workflow/pipelines.yml`, `.githooks/` | Replaces them while you haven't changed them. Otherwise it keeps yours and says when the framework's version changed. A hook that is new in the framework is added if you use `.githooks/`; one you removed stays removed |
+| Scripts (`tools/workflow/`) | Replaces them. If one was edited in the repo, it stops without writing anything and names the file. `--discard-local` (`-DiscardLocal`) replaces it anyway |
+| `.githooks/` | Replaces each hook while you haven't changed it. Otherwise it keeps yours and says so. One you removed stays removed |
+| A copied engine, from before v0.10.0 | Removes it and writes `.workflow-version`, with the same rule for edited files. Removes `workflow/pipelines.yml` too, unless you changed it |
+| `.workflow-version` | Leaves it alone once it exists |
 | `.tech-decisions.yml`, `AGENTS.md`, `.claude/settings.json`, `.llm/` | Never touches them. It names any block the engine reads that `.tech-decisions.yml` lacks |
 
-`tools/workflow/framework.lock` records the installed version; commit it. Update refuses to run
-from a framework checkout older than that version. Repos set up before this file existed can be
-updated too: their files are recognised from the framework's git history, so use a full clone.
+Update refuses to run from a framework checkout older than the version the repo uses. Files are
+recognised from the framework's git history, so use a full clone.
 
-See [Upgrading](../workflow/README.md#upgrading) for what to do after an update, and
-[Rolling out in an existing repository](../workflow/README.md#rolling-out-in-an-existing-repository)
+See [Rolling out in an existing repository](../workflow/README.md#rolling-out-in-an-existing-repository)
 before turning on CI gates.
 
 `--force` (`-Force`) used to overwrite everything, including your settings. It now means `update`.

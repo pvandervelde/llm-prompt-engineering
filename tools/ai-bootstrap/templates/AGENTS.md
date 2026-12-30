@@ -63,5 +63,6 @@ When in doubt, look at existing code in the repository as examples of these patt
 1. Check for existing ADRs related to your task
 2. Follow coding standards in .tech-decisions.yml
 3. Write tests before implementation (TDD preferred)
-4. Run `bash tools/workflow/workflow.sh check` before pushing; CI runs the same command
+4. Run `bash tools/workflow/workflow.sh check` before pushing; CI runs the same command.
+   It runs the engine release named in `.workflow-version`; `workflow.sh doc files` explains the files
 5. Include context in commit messages

@@ -18,28 +18,35 @@ them; it only tells you when `.tech-decisions.yml` lacks a block the engine read
 The Architect records *why* a technology was chosen in `docs/adr/`. `.tech-decisions.yml` holds
 the outcome in a form the engine can execute.
 
+## Version: yours
+
+| File | Purpose |
+|---|---|
+| `.workflow-version` | The engine release this repository runs, on one line. Change it by hand or let Renovate propose it. See `workflow doc readme`, "Engine version" |
+
 ## Shared: yours to change, updated while you haven't
 
 | File | Purpose | If you change it |
 |---|---|---|
-| `workflow/pipelines.yml` | Phase order, agents and gate conditions | Update keeps yours, and says when the framework's version changed so you can merge it |
-| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Quick checks before a commit, full checks before a push. Not added if the repository already has hooks | Same |
+| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Call the engine's checks before a commit and a push. Not added if the repository already has hooks | Update keeps yours, and says that it differs |
+| `workflow/pipelines.yml` | Optional. Phase order, agents and gate conditions, instead of the engine's own | It is always yours; the engine's changes no longer reach you |
 
 Each clone turns the hooks on for itself: `git config core.hooksPath .githooks`.
 
-## Engine: don't edit
+## Scripts: don't edit
 
 | File | Purpose |
 |---|---|
-| `tools/workflow/workflow.sh`, `workflow.ps1`, `lib/` | The workflow engine, in Bash and PowerShell |
+| `tools/workflow/workflow.sh`, `workflow.ps1` | Download the engine named in `.workflow-version` once per machine, and run it |
 | `tools/workflow/hook.sh` | What the git and Claude Code hooks run |
-| `tools/workflow/migrate-assertions.*` | One-off conversion of old assertion files |
-| `tools/workflow/README.md`, `checklists.md`, `files.md` | Documentation that agents and developers read |
-| `tools/workflow/framework.lock` | The framework version and the hash of each file installed from it |
 
-Commit all of them, so CI and every developer use the same version. If an engine file was edited,
-`workflow doctor` fails and update stops without writing anything. Make the change in the
+Commit them. The engine and its documentation aren't in the repository: read the documents with
+`bash tools/workflow/workflow.sh doc readme`, `doc checklists` and `doc files`. If a script was
+edited, `workflow doctor` warns and update stops without writing anything. Make the change in the
 framework instead, or drop it with `update --discard-local` (`-DiscardLocal`).
+
+A repository that still has `tools/workflow/framework.lock` contains a copy of the engine from
+before v0.10.0. Update converts it.
 
 ## Specification: written during design and delivery
 
@@ -51,7 +58,7 @@ All committed.
 | `docs/spec/architecture.md`, `responsibilities.md`, `vocabulary.md`, `constraints.md` | The design | Architect | |
 | `docs/spec/interfaces/`, `implementation-constraints.md`, `shared-registry.md` | Types, contracts and code rules | Interface Designer | |
 | `docs/spec/edge-cases.md`, `security.md` | Edge cases and the threat model | Architect | |
-| `docs/spec/cross-cutting.md` | Answers to the design questions in `checklists.md` | Architect | |
+| `docs/spec/cross-cutting.md` | Answers to the design questions in `workflow doc checklists` | Architect | |
 | `docs/spec/assertions.md` | Behaviour the tests must prove | Architect | `workflow context` |
 | `docs/spec/assumptions.md` | Claims about external systems, with the source each was checked against | Architect, Tester, Coder, Verifier | `workflow run` |
 | `docs/spec/security-controls.md` | State of each required security control | Architect, Security Reviewer | `workflow run` |
