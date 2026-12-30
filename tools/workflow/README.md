@@ -763,7 +763,9 @@ framework (with `--tags`) and run `bootstrap-ai-repo.sh update` (or `.ps1`) from
 To test a change to the framework in your repository before it is released, use its commit id. The
 commit must be pushed to GitHub, but its branch doesn't need to be merged.
 
-1. Check out that commit in a full clone of the framework.
+1. In a full clone of the framework, run `git pull --tags` and check out that commit. Check with
+   `git log -1` that you have the right one: an older clone runs an older bootstrap script. Before
+   v0.10.0 that script copies the engine instead of removing it, and only reports `0 updated`.
 2. On a new branch in your repository, write the commit id to `.workflow-version`:
 
    ```bash
