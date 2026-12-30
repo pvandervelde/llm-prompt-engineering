@@ -11,35 +11,39 @@ function Add-DoctorResult {
     if ($Level -eq "WARN" -and $script:DoctorWarned -notcontains $Check) { $script:DoctorWarned += $Check }
 }
 
-# Engine files must match what bootstrap installed. Git does the hashing, so
-# line endings don't matter.
-function Test-DoctorFiles {
+# .workflow-version names the engine, and three small scripts in the repository
+# start it. They must be the ones this engine came with. Git does the hashing,
+# so line endings don't matter.
+function Test-DoctorEngine {
     param([string]$Root)
-    $lock = Join-Path $Root "tools/workflow/framework.lock"
-    if (-not (Test-Path $lock)) {
-        Add-DoctorResult WARN files "no tools/workflow/framework.lock, so changes to the engine can't be detected; run bootstrap-ai-repo update"
+    $file = Join-Path $Root ".workflow-version"
+    if (-not (Test-Path $file)) { Add-DoctorResult FAIL engine ".workflow-version is missing; run bootstrap-ai-repo update"; return }
+    $version = [System.IO.File]::ReadAllText($file).TrimEnd()
+    if ($version -cnotmatch '^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$') {
+        Add-DoctorResult FAIL engine ".workflow-version must hold one release, such as v1.2.3, or one full commit id"
         return
     }
-    $bad = $false
-    foreach ($line in (Get-Content $lock)) {
-        $hash, $path = $line -split ' ', 2
-        if (-not $path -or -not $path.StartsWith("tools/workflow/", [StringComparison]::Ordinal)) { continue }
+    $old = @()
+    foreach ($name in @("workflow.sh", "workflow.ps1", "hook.sh")) {
+        $path = "tools/workflow/$name"
         if (-not (Test-Path (Join-Path $Root $path) -PathType Leaf)) {
-            Add-DoctorResult FAIL files "$path is missing"; $bad = $true
-        } elseif ((git -C $Root hash-object -- $path) -cne $hash) {
-            Add-DoctorResult FAIL files "$path was changed in this repository"; $bad = $true
+            Add-DoctorResult FAIL engine "$path is missing; run bootstrap-ai-repo update"
+            return
         }
+        $shipped = Join-Path $EngineRoot "tools/ai-bootstrap/templates/shim/$name"
+        if ((git -C $Root hash-object -- $path) -cne (git -C $Root hash-object "--path=$path" $shipped)) { $old += $path }
     }
-    if (-not $bad) { Add-DoctorResult OK files "the engine is as installed" }
+    if ($old.Count -gt 0) { Add-DoctorResult WARN engine "$($old -join ', ') differs from the version that belongs to this engine; run bootstrap-ai-repo update" }
+    else { Add-DoctorResult OK engine "this repository uses $version" }
 }
 
 function Test-DoctorPipeline {
     param([string]$Root)
-    if (-not (Test-Path (Join-Path $Root "workflow/pipelines.yml"))) { Add-DoctorResult FAIL pipeline "workflow/pipelines.yml is missing"; return }
+    $own = if (Test-Path (Join-Path $Root "workflow/pipelines.yml")) { " (this repository's own workflow/pipelines.yml)" } else { "" }
     $software = (Get-PipelinesData -Root $Root).pipelines.software
     $run = @($software.phases | Where-Object { $_.id -ceq "RUN" -and $_.agent -ceq "engine" })
-    if ($run.Count -eq 0) { Add-DoctorResult WARN pipeline "the software pipeline has no RUN phase, so nothing proves the application starts" }
-    else { Add-DoctorResult OK pipeline "the software pipeline runs the application" }
+    if ($run.Count -eq 0) { Add-DoctorResult WARN pipeline "the software pipeline has no RUN phase, so nothing proves the application starts$own" }
+    else { Add-DoctorResult OK pipeline "the software pipeline runs the application$own" }
 }
 
 function Test-DoctorChecks {
@@ -294,7 +298,7 @@ function Invoke-Doctor {
         if ($a -eq "--remote") { $remote = $true } else { Fail "doctor: unknown argument $a" }
     }
     $root = Get-RepoRoot
-    Test-DoctorFiles $root
+    Test-DoctorEngine $root
     Test-DoctorPipeline $root
     Test-DoctorChecks $root
     Test-DoctorRun $root

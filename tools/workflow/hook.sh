@@ -4,8 +4,13 @@
 #
 #   hook.sh edit        Claude PreToolUse: keep agents from editing frozen tests
 #   hook.sh agent-stop  Claude SubagentStop: quick checks before a coding agent finishes
-#   hook.sh commit      git pre-commit: frozen tests, then the quick checks
+#   hook.sh pre-commit  git pre-commit: secrets, large files, conflict markers, then commit
+#   hook.sh commit      frozen tests, then the quick checks
+#   hook.sh commit-msg <file>  git commit-msg: the message says enough
 #   hook.sh push        git pre-push: the full checks
+#
+# Called as `workflow hook <mode>`. Its own files are found from its own folder;
+# the repository comes from git and the current directory.
 #
 # Exit code: 0 to go on; 1 (git) or 2 (Claude) to stop, with the reason on stderr.
 set -uo pipefail
@@ -13,8 +18,13 @@ set -uo pipefail
 # Git tells hooks which repository and index to use through variables. A build
 # or test that runs git itself must not inherit them.
 MODE="${1:-}"
-STAGED=""
-if [ "$MODE" = commit ]; then
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STAGED=""; STAGED_OK=1
+# shellcheck source=lib/git-hooks.sh
+source "$SCRIPT_DIR/lib/git-hooks.sh"
+if [ "$MODE" = commit-msg ]; then check_message "${2:?usage: hook.sh commit-msg <file>}"; exit; fi
+if [ "$MODE" = pre-commit ]; then check_staged || STAGED_OK=0; fi
+if [ "$MODE" = commit ] || [ "$MODE" = pre-commit ]; then
   STAGED="$(git -c core.quotePath=false diff --cached --name-only --no-renames)" || exit 1
 fi
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
@@ -23,11 +33,10 @@ unset $(git rev-parse --local-env-vars)
 cd "$ROOT" || exit 0
 STATE=".llm/workflow-state.md"
 TECH=".tech-decisions.yml"
-[ -f tools/workflow/lib/run.sh ] || exit 0
 # shellcheck source=lib/run.sh
-source tools/workflow/lib/run.sh
+source "$SCRIPT_DIR/lib/run.sh"
 # shellcheck source=lib/state.sh
-source tools/workflow/lib/state.sh
+source "$SCRIPT_DIR/lib/state.sh"
 
 field() { state_get_field "$STATE" "$1" | sed -E 's/[[:space:]]+$//'; }
 
@@ -49,7 +58,7 @@ run_check() {
     return 0
   fi
   [ "$1" = full ] || args+=(--fast)
-  bash tools/workflow/workflow.sh "${args[@]}" > /dev/null
+  bash "$SCRIPT_DIR/workflow.sh" "${args[@]}" > /dev/null
 }
 
 # ---- hooks -------------------------------------------------------------------
@@ -113,6 +122,17 @@ hook_commit() {
   run_check fast
 }
 
+hook_pre_commit() {
+  echo "  • Running the workflow's quick checks..."
+  hook_commit || STAGED_OK=0
+  echo ""
+  if [ "$STAGED_OK" -eq 1 ]; then echo "✅ Pre-commit checks passed"; return 0; fi
+  echo "❌ Pre-commit checks failed"
+  echo "   Fix the issues above or use --no-verify to bypass (not recommended)"
+  echo "   CI will re-run these checks and enforce them."
+  return 1
+}
+
 hook_push() {
   local ref sha head mode=full found=0 other=0
   head="$(git rev-parse HEAD 2>/dev/null)" || return 0
@@ -126,13 +146,18 @@ hook_push() {
   case "$(field 'Current Phase')" in RED|GREEN) mode=fast ;; esac
   [ -z "$(git status --porcelain)" ] || echo "workflow: checking the files as they are now, including uncommitted changes" >&2
   echo "workflow: running the $mode checks before the push" >&2
-  run_check "$mode"
+  run_check "$mode" && return 0
+  echo ""
+  echo "❌ Push stopped: the checks failed (logs in .llm/check)"
+  echo "   CI runs the same checks, so it would fail there too."
+  return 1
 }
 
 case "$MODE" in
   edit) hook_edit ;;
   agent-stop) hook_agent_stop ;;
+  pre-commit) hook_pre_commit ;;
   commit) hook_commit ;;
   push) hook_push ;;
-  *) echo "usage: hook.sh edit|agent-stop|commit|push" >&2; exit 1 ;;
+  *) echo "usage: hook.sh pre-commit|commit|commit-msg|push|edit|agent-stop" >&2; exit 1 ;;
 esac

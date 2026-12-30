@@ -19,9 +19,10 @@ $env:GITHUB_BASE_REF = $null  # set when this suite runs in a pull request
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
-$WorkflowPs1 = Join-Path $RepoRoot "tools/workflow/workflow.ps1"
+$ShimDir = Join-Path $RepoRoot "tools/ai-bootstrap/templates/shim"
 $PipelinesYml = Join-Path $RepoRoot "workflow/pipelines.yml"
-$LibDir = Join-Path $RepoRoot "tools/workflow/lib"
+# The scratch repositories get the scripts a real one has; those run this engine.
+$env:WORKFLOW_ENGINE_DIR = $RepoRoot
 
 $script:PassCount = 0
 $script:FailCount = 0
@@ -86,8 +87,8 @@ function New-Scratch([string]$Dir) {
     if (Test-Path $Dir) { Remove-Item -Recurse -Force $Dir }
     New-Item -ItemType Directory -Path "$Dir/workflow", "$Dir/tools/workflow", "$Dir/docs/spec", "$Dir/.llm/spec-review" -Force | Out-Null
     Copy-Item $PipelinesYml "$Dir/workflow/pipelines.yml"
-    Copy-Item -Recurse $LibDir "$Dir/tools/workflow/lib"
-    Copy-Item $WorkflowPs1 "$Dir/tools/workflow/workflow.ps1"
+    Copy-Item "$ShimDir/*" "$Dir/tools/workflow/"
+    "v1.2.3" | Set-Content "$Dir/.workflow-version"
     Set-GoodConfig $Dir
     Push-Location $Dir
     try {
@@ -924,15 +925,14 @@ function Set-WfFile([string]$Name, [string[]]$Lines) {
     $Lines | Set-Content "$script:DocDir/.github/workflows/$Name"
 }
 function Set-Ci([string[]]$Lines) { Set-WfFile "ci.yml" $Lines }
-function Write-TestLock {
-    $lines = @("# comment", "framework abc")
-    foreach ($f in @("tools/workflow/workflow.ps1", "workflow/pipelines.yml")) { $lines += "$(git -C $script:DocDir hash-object $f) $f" }
-    $lines | Set-Content "$script:DocDir/tools/workflow/framework.lock"
-}
 $callsCheck = "  - run: bash tools/workflow/workflow.sh check"
+Remove-Item -Force "$scr30/.workflow-version"
 $r = Get-Doctor
-Assert-Eq "141 no CI configuration fails, no lock file only warns" '1 {"result":"FAIL","failed":["ci"],"warnings":["files"]}' $r.Line
-Write-TestLock
+Assert-Eq "141 no CI configuration fails, and so does no version file" '1 {"result":"FAIL","failed":["engine","ci"],"warnings":[]}' $r.Line
+"latest" | Set-Content "$scr30/.workflow-version"
+$r = Get-Doctor
+Assert-Contains "141a a version file that names no release fails" $r.Notes "FAIL  engine: .workflow-version must hold one release"
+[System.IO.File]::WriteAllText("$scr30/.workflow-version", "v1.2.3`r`n")
 Set-Ci "steps:", "  - run: make test", "  # bash tools/workflow/workflow.sh check"
 $r = Get-Doctor
 Assert-Eq "142 CI that only mentions the check in a comment fails" '1 {"result":"FAIL","failed":["ci"],"warnings":[]}' $r.Line
@@ -950,10 +950,11 @@ $r = Get-Doctor
 Assert-Contains "146 CI that only runs the fast check warns" $r.Notes "CI only runs check --fast"
 Set-Ci "steps:", $callsCheck
 "# edited" | Add-Content "$scr30/tools/workflow/workflow.ps1"
-"# edited" | Add-Content "$scr30/workflow/pipelines.yml"
 $r = Get-Doctor
-Assert-Eq "147 an edited engine file fails, an edited pipeline does not" '1 {"result":"FAIL","failed":["files"],"warnings":[]}' $r.Line
-Write-TestLock
+Assert-Eq "147 a script that isn't the engine's warns" '0 {"result":"WARN","failed":[],"warnings":["engine"]}' $r.Line
+Assert-Contains "147a doctor says which engine ran" $r.Notes "workflow: engine $RepoRoot"
+Assert-Contains "147b and that the repository has its own pipeline" $r.Notes "runs the application (this repository's own workflow/pipelines.yml)"
+Copy-Item "$ShimDir/workflow.ps1" "$scr30/tools/workflow/workflow.ps1"
 Edit-File "$scr30/workflow/pipelines.yml" 'agent: "engine"' 'agent: "Coder"'
 Edit-File "$scr30/.tech-decisions.yml" 'smoke: .*' 'smoke: null'
 Edit-File "$scr30/.tech-decisions.yml" '^  full: .*' '  full: [build, lint]'
@@ -993,7 +994,7 @@ try {
 $scr32 = Join-Path $env:TEMP "wf-ps-t32-$(Get-Random)"
 New-Scratch $scr32
 $script:DocDir = $scr32
-Write-TestLock
+
 # $If replaces the result job's `if:` line, $Needs its `needs:` line, $Extra
 # adds a line to the lint job.
 function Set-PrYml([string]$If = '    if: ${{ always() }}', [string[]]$Needs = @("    needs: [lint, test]"), [string[]]$Extra = @()) {
@@ -1410,6 +1411,27 @@ git -C $scr35 add -f out/scan.sarif
 git -C $scr35 commit -q -m scan
 $r = Invoke-Sec
 Assert-Contains "236 a committed scan report fails" $r.Log "is committed"
+
+Write-Host ""
+Write-Host "Tier 17 - what comes with the engine"
+
+$scr36 = Join-Path $env:TEMP "wf-ps-t36-$(Get-Random)"
+New-Scratch $scr36
+Remove-Item -Recurse "$scr36/workflow"
+$r = Invoke-Wf $scr36 @("init", "--task", "t1", "--pipeline", "software")
+Assert-Eq "237 without a pipeline file the engine's own is used" "SPEC_REVIEW_GATE" (Get-JsonField $r.Output "phase")
+$r = Invoke-Wf $scr36 @("doc", "checklists")
+Assert-Eq "238 doc prints a document" ((Get-Content "$RepoRoot/tools/workflow/checklists.md" -Encoding UTF8) -join "`n") $r.Output
+$r = Invoke-Wf $scr36 @("doc", "../workflow")
+Assert-Contains "239 and nothing else" "$($r.ExitCode) $($r.Output)" '1 {"error":"doc: usage: workflow.ps1 doc'
+"### ASSERT-0001: a", "", "**Module:** m", "**Given** g", "**When** w", "**Then** t" | Set-Content "$scr36/docs/spec/assertions.md"
+Invoke-Wf $scr36 @("migrate-assertions") | Out-Null
+Assert-Contains "240 migrate-assertions converts the repository's file" (Get-Content "$scr36/docs/spec/assertions.md" -Raw) "id: ASSERT-0001"
+Push-Location $scr36
+& (Get-Process -Id $PID).Path -NoProfile -File tools/workflow/workflow.ps1 migrate-assertions nosuch.md 2>&1 | Out-Null
+$code = $LASTEXITCODE
+Pop-Location
+Assert-Eq "241 and passes on a failure" "1" $code
 
 Write-Host ""
 Write-Host "=== Results: $($script:PassCount) passed, $($script:FailCount) failed ==="

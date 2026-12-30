@@ -11,7 +11,7 @@
 .PARAMETER Path
     Path to assertions.md. Defaults to docs/spec/assertions.md at the repo root.
 .EXAMPLE
-    pwsh tools/workflow/migrate-assertions.ps1
+    ./tools/workflow/workflow.ps1 migrate-assertions
 #>
 param(
     [string]$Path

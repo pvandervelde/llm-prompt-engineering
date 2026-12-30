@@ -21,9 +21,9 @@ has() { case "$2" in *"$3"*) check "$1" y y ;; *) check "$1" "text containing: $
 mkdir -p "$SCRATCH/test/my repo"
 REPO="$(cd "$SCRATCH/test/my repo" && git init -q . && git rev-parse --show-toplevel)"
 cd "$REPO" || exit 1
-mkdir -p tools/workflow workflow .githooks .llm src
-cp -r "$SOURCE_ROOT/tools/workflow/lib" "$SOURCE_ROOT/tools/workflow/workflow.sh" "$SOURCE_ROOT/tools/workflow/hook.sh" tools/workflow/
-cp "$SOURCE_ROOT/workflow/pipelines.yml" workflow/
+mkdir -p tools/workflow .githooks .llm src
+cp "$SOURCE_ROOT"/tools/ai-bootstrap/templates/shim/* tools/workflow/
+export WORKFLOW_ENGINE_DIR="$SOURCE_ROOT"
 cp "$SOURCE_ROOT"/tools/ai-bootstrap/templates/hooks/* .githooks/
 chmod +x .githooks/*
 printf '.llm/\n' > .gitignore
@@ -134,6 +134,18 @@ config null; touch broken; commit
 check "29 without a toolchain a commit is not blocked" 0 "$CODE"
 has "30 but says that nothing was checked" "$OUT" "no toolchain set"
 config fake; rm broken; commit
+echo b > src/b.txt; git add -A
+OUT=$(git commit -m "fix" 2>&1); CODE=$?
+has "30a a commit message that says too little stops it" "$CODE $OUT" "Commit message too vague: 'fix'"
+check "30b with a failure" 1 "$CODE"
+echo c > src/c.txt
+OUT=$(git commit -m "Change only one of the staged files" src/b.txt 2>&1); CODE=$?
+check "30c a commit of part of the staged files is checked" "0 src/b.txt" "$CODE $(git show --name-only --format= HEAD)"
+git worktree add -q "$SCRATCH/linked" -b linked; touch "$SCRATCH/linked/broken"
+OUT=$(cd "$SCRATCH/linked" && git add -A && git commit -m "Change something in a linked worktree" 2>&1); CODE=$?
+has "30d the hooks check a linked worktree itself" "$CODE $OUT" "FAIL  build"
+git worktree remove --force "$SCRATCH/linked"; commit
+OUT=$(bash tools/workflow/hook.sh commit 2>&1 </dev/null); check "30e hook.sh commit still works for a hook of your own" 0 "$?"
 
 echo "push"
 git init -q --bare "$SCRATCH/remote.git"; git remote add origin "$SCRATCH/remote.git"

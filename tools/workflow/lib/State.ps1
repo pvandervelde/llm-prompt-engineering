@@ -154,7 +154,7 @@ function Initialize-StateFile {
 ## Context
 [Not yet extracted — software: Relevant Assertions / Interface Contract / Catalog Slice /
 Security Rules; infrastructure: Module Spec / Conventions / Module Registry Slice. The
-engine doesn't know pipeline-specific section shapes; see tools/workflow/README.md.]
+engine doesn't know pipeline-specific section shapes; see workflow doc readme.]
 
 ## Existing Work
 [None yet]

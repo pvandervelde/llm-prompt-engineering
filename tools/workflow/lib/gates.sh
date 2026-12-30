@@ -82,7 +82,7 @@ gate_assertion_coverage() {
   while IFS=$'\x01' read -r id module status; do
     [ -n "$id" ] || continue
     if [ "$status" = "no-block" ]; then
-      echo "$id: no yaml block, so it can't be checked; run tools/workflow/migrate-assertions" >> "$log"; bad=1; continue
+      echo "$id: no yaml block, so it can't be checked; run workflow migrate-assertions" >> "$log"; bad=1; continue
     fi
     [ "$status" != "deprecated" ] || continue
     globs=""
