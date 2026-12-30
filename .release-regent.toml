@@ -1,0 +1,26 @@
+# Release Regent makes this repository's releases: it keeps a release pull
+# request up to date, and creates the tag and GitHub release when that is merged.
+# Reference: https://github.com/pvandervelde/release_regent/blob/master/docs/user/reference/configuration.md
+#
+# The version comes from commit messages (Conventional Commits). Notes in .changeset/ are not
+# read yet: https://github.com/pvandervelde/release_regent/issues/208
+
+[core]
+version_prefix = "v"
+
+[core.branches]
+main = "master"
+
+[versioning]
+strategy = "conventional"
+allow_override = true
+
+[release_pr]
+draft = false
+# No file in this repository holds the version; the tag does.
+auto_detect_manifests = false
+
+[releases]
+# Renovate proposes published releases only, never drafts.
+draft = false
+prerelease = false
