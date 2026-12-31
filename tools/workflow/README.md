@@ -357,7 +357,7 @@ HEAD`) and running coverage there. Copy each report to a fixed path if the tool 
 or StrykerJS (`reports/mutation/mutation.json` by default).
 
 - It covers every toolchain the repository uses that has a `mutation_engine`. With more than one
-  language, list the reports on one line:
+  language, list the reports:
   `report: [mutants.out/outcomes.json, web/reports/mutation/mutation.json]`. A language with no
   changed source file needs no report; a changed one does.
 - It scores the source files that differ from the base, leaving out tests, and groups them by
@@ -395,7 +395,7 @@ gates:
 
 If GitHub code scanning is on, its merge protection covers the same ground without this gate.
 
-**Requiring gates.** List the ones you use, on one line, and `doctor` fails when CI doesn't run
+**Requiring gates.** List the ones you use, and `doctor` fails when CI doesn't run
 them:
 
 ```yaml
@@ -577,6 +577,8 @@ weighted composite) and records it on the active pipeline's state file for every
   `--untested-module` was given — checked in that order, so the reason reported is always
   the first one that applies.
 - **standard**: everything else.
+- `risk_paths:` can be written as any YAML list of globs. A value that can't be read as one stops
+  `tier` with an error rather than counting as an empty list.
 - `--override <tier>`: a human can move the tier up at any time — `overridden` becomes
   `true` and `reason` records the natural tier it moved from. Moving it *down* out of an
   **elevated** tier triggered by a `risk_paths` match is refused outright (not just

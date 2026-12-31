@@ -568,23 +568,13 @@ cmd_complete() {
   printf '{"status":"complete","task":"%s","taskMarked":%s}\n' "$(json_escape "$task")" "$marked"
 }
 
-# Reads the inline bracket-list for one domain under .tech-decisions.yml's
+# Reads the list for one domain under .tech-decisions.yml's
 # top-level `classify:` key. Missing file or missing domain -> empty (no
 # globs), which makes every path for that domain "none" rather than an error.
 classify_globs() {
   local file="$1" domain="$2"
   [ -f "$file" ] || return 0
-  local raw
-  raw=$(awk '
-    /^classify:/ { found=1; next }
-    found && /^[A-Za-z]/ { exit }
-    found { print }
-  ' "$file" | { grep -E "^  ${domain}:" || true; } | sed -nE "1s/^  ${domain}: *//p")
-  raw=$(printf '%s' "$raw" | sed -E 's/ +#.*$//; s/ +$//')
-  raw="${raw#\[}"
-  raw="${raw%\]}"
-  [ -z "$raw" ] && return 0
-  printf '%s\n' "$raw" | tr ',' '\n' | sed -E 's/^ +//; s/ +$//' | sed -E 's/^"(.*)"$/\1/'
+  split_list "$(tech_raw "$file" classify "$domain" || true)"
 }
 
 # Classifies one path against one domain's globs. Prints "hit" once per
@@ -601,18 +591,16 @@ path_matches_domain() {
   return $matched
 }
 
-# Reads the top-level (not nested) `risk_paths:` inline list from
-# .tech-decisions.yml. Missing file or key -> empty list.
+# Reads the top-level (not nested) `risk_paths:` list from .tech-decisions.yml.
+# Missing file or key -> empty list. Fails on a value that isn't a list.
 risk_paths_list() {
   local file="$1"
   [ -f "$file" ] || return 0
-  local raw
-  raw=$({ grep -m1 -E "^risk_paths:" "$file" || true; } | sed -E "s/^risk_paths: *//")
-  raw=$(printf '%s' "$raw" | sed -E 's/ +#.*$//; s/ +$//')
-  raw="${raw#\[}"
-  raw="${raw%\]}"
-  [ -z "$raw" ] && return 0
-  printf '%s\n' "$raw" | tr ',' '\n' | sed -E 's/^ +//; s/ +$//' | sed -E 's/^"(.*)"$/\1/'
+  local lines raw
+  lines=$(tech_lines "$file")
+  raw=$(awk '/^risk_paths:/ { sub(/^risk_paths:[ \t]*/, ""); print; exit }' <<< "$lines")
+  [ "$raw" != "<unreadable>" ] || return 1
+  split_list "$raw"
 }
 
 cmd_tier() {
@@ -633,7 +621,7 @@ cmd_tier() {
   local root tech_file risk_globs p risk_hit=0
   root="$(repo_root)"
   tech_file="${root}/.tech-decisions.yml"
-  risk_globs=$(risk_paths_list "$tech_file")
+  risk_globs=$(risk_paths_list "$tech_file") || die "tier: risk_paths in .tech-decisions.yml is not a list of globs"
   for p in "${paths[@]:-}"; do
     [ -z "$p" ] && continue
     if path_matches_domain "$p" "$risk_globs"; then

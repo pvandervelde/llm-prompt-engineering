@@ -488,6 +488,33 @@ Assert-Eq "63 an accepted override reports overridden=true" "true" (Get-JsonFiel
 $r = Invoke-Wf $scr11 @("tier", "--files-changed", "2", "--path", "src/auth/session.rs", "--override", "minimal")
 Assert-Eq "64 override cannot force a risk_paths-triggered elevated tier down" "elevated" (Get-JsonField $r.Output "tier")
 Assert-Contains "65 a rejected override explains the refusal" $r.Output "cannot override down from elevated"
+
+# The same list written every other way YAML allows.
+function Test-RiskCase([string]$Name, [string]$Config, [string]$Path) {
+    $Config | Set-Content (Join-Path $scr11 ".tech-decisions.yml")
+    $r = Invoke-Wf $scr11 @("tier", "--files-changed", "2", "--path", $Path, "--override", "minimal")
+    Assert-Eq $Name "elevated" (Get-JsonField $r.Output "tier")
+}
+Test-RiskCase "242 risk_paths as brackets over several lines" "risk_paths: [`n  `"src/auth/**`",`n  `"src/safety/**`"`n]" "src/safety/a.rs"
+Test-RiskCase "243 risk_paths as a block list" "risk_paths:`n  - `"src/auth/**`"  # sign-in`n`n  # and safety`n  - 'src/safety/**'`nother: 1" "src/safety/a.rs"
+Test-RiskCase "244 risk_paths as a block list at the key's indent" "risk_paths:`n- `"src/auth/**`"`n- src/safety/**" "src/safety/a.rs"
+Test-RiskCase "245 risk_paths as brackets on the next line" "risk_paths:`n  [`"src/auth/**`"]" "src/auth/a.rs"
+Test-RiskCase "246 risk_paths with brackets and # inside quotes" "risk_paths: [  # pages`n  `"app/[[]id]/**`",`n  `"a #b/**`"`n]" "app/[id]/page.ts"
+Test-RiskCase "247 risk_paths in single quotes" "risk_paths: ['src/auth/**']" "src/auth/a.rs"
+
+"risk_paths: [`n  `"src/auth/**`"" | Set-Content (Join-Path $scr11 ".tech-decisions.yml")
+$r = Invoke-Wf $scr11 @("tier", "--files-changed", "2", "--path", "src/auth/a.rs")
+Assert-Eq "248 a list that is never closed stops tier" 1 $r.ExitCode
+Assert-Contains "249 and names the setting" $r.Output "risk_paths"
+"risk_paths:`n  auth: src/auth/**" | Set-Content (Join-Path $scr11 ".tech-decisions.yml")
+$r = Invoke-Wf $scr11 @("tier", "--files-changed", "2", "--path", "src/auth/a.rs")
+Assert-Eq "250 a map where the list belongs stops tier" 1 $r.ExitCode
+
+"classify:`n  frontend: [`n`"src/ui/**`"`n]`n  backend:`n    - `"src/api/**`"" | Set-Content (Join-Path $scr11 ".tech-decisions.yml")
+$r = Invoke-Wf $scr11 @("classify", "--path", "src/ui/a.ts")
+Assert-Contains "251 classify reads brackets over several lines" $r.Output '"domain":"frontend"'
+$r = Invoke-Wf $scr11 @("classify", "--path", "src/api/a.ts")
+Assert-Contains "252 classify reads a block list" $r.Output '"domain":"backend"'
 Remove-Item -Force (Join-Path $scr11 ".tech-decisions.yml")
 
 $scr12 = Join-Path $env:TEMP "wf-ps-t12-$(Get-Random)"
@@ -1129,6 +1156,9 @@ $r = Invoke-Only $gate
 Assert-Contains "181 origin/HEAD is the fallback base" $r.Log "ASSERT-0005 (module: auth)"
 Edit-File "$scr32/.tech-decisions.yml" '^  auth: \["src/auth/\*\*"\]' "  auth:`n    - `"src/other/**`""
 $r = Invoke-Only $gate
+Assert-Eq "256 a module mapped with a block list is read" "PASS" (Get-Result $r)
+Edit-File "$scr32/.tech-decisions.yml" '^    - "src/other/\*\*"$' "    - [`"src/other/**`"]"
+$r = Invoke-Only $gate
 Assert-Eq "182 a module mapped in a form that can't be read is still checked" "FAIL" (Get-Result $r)
 New-Item -ItemType Directory -Path "$scr32/checks" -Force | Out-Null
 "assert_0005" | Set-Content "$scr32/checks/a.py"
@@ -1166,7 +1196,9 @@ Assert-Contains "190 an ignored gate result fails" $r.Notes "ignores the result 
 $r = Invoke-GatesCase "[spec/nothing]" @("$runOnly spec/nothing")
 Assert-Contains "191 an unknown required gate fails" $r.Notes "lists spec/nothing, which is not a gate"
 $r = Invoke-GatesCase "`n    - $gate" @("$runOnly $gate")
-Assert-Contains "192 a block list is refused, not ignored" $r.Notes "FAIL  gates: write gates.required"
+Assert-Contains "192 a block list of required gates is read" $r.Notes "OK    gates: CI runs every required gate"
+$r = Invoke-GatesCase "`n    - spec/nothing" @("$runOnly spec/nothing")
+Assert-Contains "255 and each of its entries is checked" $r.Notes "lists spec/nothing, which is not a gate"
 @("jobs:", "  b:", "    steps:", "      - run: $runOnly $gate") | Set-Content "$scr32/.github/workflows/other.yml"
 Set-GoodConfig $scr32
 Add-Content "$scr32/.tech-decisions.yml" "gates:`n  required: [$gate]`nci:`n  workflow: .github/workflows/ci.yml`n  result_job: a"
@@ -1305,6 +1337,13 @@ Assert-Contains "215 the log has a score per class" $r.Log "domain_logic: 1 of 2
 Set-CargoReport "src/a.rs CaughtMutant", "src/safety/s.rs CaughtMutant", "src/safety/s.rs MissedMutant"
 $r = Invoke-Gate34 $mu @("--base", "main")
 Assert-Contains "216 a class below its target fails" $r.Log "safety_critical is below its target"
+Edit-File "$scr34/.tech-decisions.yml" '^  safety_critical: \["src/safety/\*\*"\]$' "  safety_critical: [`n    `"src/safety/**`"`n]"
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "253 criticality as brackets over several lines" $r.Log "safety_critical is below its target"
+Set-MutationConfig "cargo-mutants"
+Edit-File "$scr34/.tech-decisions.yml" '^  safety_critical: \["src/safety/\*\*"\]$' "  safety_critical:`n    - `"src/safety/**`""
+$r = Invoke-Gate34 $mu @("--base", "main")
+Assert-Contains "254 criticality as a block list" $r.Log "safety_critical is below its target"
 Set-CargoReport "src/other.rs CaughtMutant"
 $r = Invoke-Gate34 $mu @("--base", "main")
 Assert-Contains "217 a report without the changed files fails" $r.Log "no mutant in any changed source file"

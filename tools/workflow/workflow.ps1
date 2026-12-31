@@ -533,25 +533,14 @@ function Invoke-Complete {
     [PSCustomObject]@{ status = "complete"; task = $task; taskMarked = $marked } | ConvertTo-Json -Compress
 }
 
-# Reads the inline bracket-list for one domain under .tech-decisions.yml's
-# top-level `classify:` key. Missing file or domain -> empty list (no globs),
-# so every path for that domain comes back "none" rather than an error.
+# Reads the list for one domain under .tech-decisions.yml's top-level
+# `classify:` key. Missing file or domain -> empty list (no globs), so every path
+# for that domain comes back "none" rather than an error.
 function Get-ClassifyGlobs {
     param([string]$Path, [string]$Domain)
-    if (-not (Test-Path $Path)) { return @() }
-    $lines = Get-Content $Path
-    $inBlock = $false
-    foreach ($line in $lines) {
-        if ($line -match '^classify:') { $inBlock = $true; continue }
-        if ($inBlock -and $line -match '^[A-Za-z]') { break }
-        if ($inBlock -and $line -match "^\s\s${Domain}:\s*(.*)") {
-            $raw = $Matches[1] -replace '\s+#.*$', ''
-            $raw = $raw.Trim().TrimStart('[').TrimEnd(']')
-            if (-not $raw) { return @() }
-            return @($raw -split ',' | ForEach-Object { $_.Trim().Trim('"') })
-        }
-    }
-    return @()
+    $raw = Get-TechRaw -Path $Path -Block "classify" -Key $Domain
+    if ($null -eq $raw) { return @() }
+    return @(Split-InlineList $raw)
 }
 
 function Test-PathMatchesDomain {
@@ -563,17 +552,16 @@ function Test-PathMatchesDomain {
     return $false
 }
 
-# Reads the top-level (not nested) `risk_paths:` inline list from
-# .tech-decisions.yml. Missing file or key -> empty list.
+# Reads the top-level (not nested) `risk_paths:` list from .tech-decisions.yml.
+# Missing file or key -> empty list. Fails on a value that isn't a list.
 function Get-RiskPaths {
     param([string]$Path)
     if (-not (Test-Path $Path)) { return @() }
-    $line = Get-Content $Path | Where-Object { $_ -match '^risk_paths:' } | Select-Object -First 1
+    $line = Get-TechLines $Path | Where-Object { $_ -cmatch '^risk_paths:' } | Select-Object -First 1
     if (-not $line) { return @() }
-    $raw = ($line -replace '^risk_paths:\s*', '') -replace '\s+#.*$', ''
-    $raw = $raw.Trim().TrimStart('[').TrimEnd(']')
-    if (-not $raw) { return @() }
-    return @($raw -split ',' | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ -ne '' })
+    $raw = ($line -replace '^risk_paths:\s*', '')
+    if ($raw -ceq "<unreadable>") { Fail "tier: risk_paths in .tech-decisions.yml is not a list of globs" }
+    return @(Split-InlineList $raw)
 }
 
 function Invoke-Tier {

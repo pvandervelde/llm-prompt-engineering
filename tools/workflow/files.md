@@ -18,6 +18,10 @@ them; it only tells you when `.tech-decisions.yml` lacks a block the engine read
 The Architect records *why* a technology was chosen in `docs/adr/`. `.tech-decisions.yml` holds
 the outcome in a form the engine can execute.
 
+Write a list in any of YAML's usual ways: `[a, b]` on one line or over several, or one `- item` per
+line. The engine is not a full YAML parser, so keep anchors, aliases and nested lists out of this
+file.
+
 ## Version: yours
 
 | File | Purpose |

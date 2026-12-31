@@ -237,12 +237,13 @@ gate_match_file() {
 
 # The class of a path: the first entry under criticality: with a matching glob.
 gate_class() {
-  local path="$1" tech="$2" class globs
+  local path="$1" tech="$2" class globs lines
+  lines=$(tech_lines "$tech")
   while IFS= read -r class; do
     globs=$(split_list "$(tech_raw "$tech" criticality "$class")") || globs=""
     if [ -n "$globs" ] && path_matches "$path" "$globs"; then printf '%s' "$class"; return 0; fi
   done < <(awk '{ sub(/\r$/, "") } /^[^ #]/ { inb = /^criticality:/; next }
-                inb && /^  [A-Za-z_]+:/ { k = $1; sub(/:.*/, "", k); print k }' "$tech")
+                inb && /^  [A-Za-z_]+:/ { k = $1; sub(/:.*/, "", k); print k }' <<< "$lines")
   printf 'domain_logic'
 }
 
@@ -265,8 +266,8 @@ gate_mutation() {
     echo "no toolchain has a mutation_engine; it must be cargo-mutants, stryker-net or stryker-js" >> "$log"; return 1
   fi
   for name in safety_critical parser domain_logic api_boundary adapter; do
-    if path=$(tech_raw "$tech" criticality "$name") && [ -z "$path" ]; then
-      echo "write criticality.${name} as a list on one line" >> "$log"; return 1
+    if [ "$(tech_raw "$tech" criticality "$name" || true)" = "<unreadable>" ]; then
+      echo "criticality.${name} is not a list of globs" >> "$log"; return 1
     fi
   done
   gate_base "$base" "$log" || return 1
@@ -291,7 +292,7 @@ gate_mutation() {
   if ! command -v jq > /dev/null 2>&1; then echo "quality/mutation needs jq" >> "$log"; return 1; fi
   reports=$(split_list "$(tech_raw "$tech" gates report mutation || true)")
   if [ -z "$reports" ] || [ "$reports" = "null" ]; then
-    echo "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them on one line" >> "$log"; return 1
+    echo "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them" >> "$log"; return 1
   fi
   while IFS= read -r path; do
     case "$path" in /*|[A-Za-z]:*) full="$path" ;; *) full="$ROOT_DIR/$path" ;; esac
@@ -374,7 +375,7 @@ gate_security() {
   raw=$(tech_raw "$tech" gates reports security) || raw=""
   reports=$(split_list "$raw")
   if [ -z "$reports" ] || [ "$reports" = "null" ]; then
-    echo "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes, on one line" >> "$log"; return 1
+    echo "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes" >> "$log"; return 1
   fi
   if ! command -v jq > /dev/null 2>&1; then echo "security/findings needs jq" >> "$log"; return 1; fi
   while IFS= read -r path; do
