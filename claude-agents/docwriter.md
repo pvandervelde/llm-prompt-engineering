@@ -11,6 +11,7 @@ tools:
   - WebSearch
   - Bash
 disallowedTools: Task
+model: sonnet
 tier: balanced
 ---
 

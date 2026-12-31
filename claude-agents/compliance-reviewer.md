@@ -9,6 +9,7 @@ tools:
   - WebFetch
   - WebSearch
 disallowedTools: Task
+model: opus
 tier: judgment
 ---
 

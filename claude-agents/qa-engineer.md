@@ -11,6 +11,7 @@ tools:
   - TodoRead
   - TodoWrite
 disallowedTools: Task
+model: sonnet
 tier: templated
 maxTurns: 30
 ---
