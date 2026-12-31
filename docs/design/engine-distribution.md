@@ -1,7 +1,7 @@
 # Design: fetch the workflow engine instead of copying it
 
-Status: implemented in this repository. Still to do: turn on immutable releases (see
-[Security](#security)), make the first release, and migrate the other repositories.
+Status: implemented in this repository. Still to do: make the first release and migrate the other
+repositories.
 
 To make a release, see [CONTRIBUTING.md](../../CONTRIBUTING.md#making-a-release).
 
@@ -208,7 +208,7 @@ Set up before the first release that repositories depend on:
 | Setting | Why | State |
 |---|---|---|
 | Tag ruleset `protect-tags` on all tags: restrict creation, updates and deletions, with the release-regent app as the only bypass | Only the app can release, and nobody else can move or delete a tag. The bypass covers the whole ruleset, so the app itself still can | Done |
-| Immutable releases | GitHub locks a release's tag to its commit, for the app too, and even if the ruleset is later turned off. It only covers releases published after it is turned on | To do |
+| Immutable releases | GitHub locks a release's tag to its commit, for the app too, and even if the ruleset is later turned off. It only covers releases published after it is turned on | Done |
 | Required status check `ci-result` on `master`, in `protect-master` | A release pull request can't merge with failing CI | Done |
 
 Nobody can push a release tag by hand under these rules. If the app is down, the maintainer has to
