@@ -186,6 +186,13 @@ Loop:
    exact marker and otherwise stops to ask which mode applies — see `docwriter.agent.md`) plus
    the changeset path convention (`.changeset/[descriptive-slug].md`).
 
+   Each agent's file sets its model, so don't pass one, with one exception (Claude Code only). If a
+   result is weak, dispatch that phase again before gating it, passing a `model` one step higher:
+   `haiku` → `sonnet` → `opus`. Weak means that the verdict is missing, a required check was
+   skipped, or a claim has no evidence. Do the same when you dispatch an agent again after its own
+   work failed a gate. Go up once per phase, and note the reason under `## Existing Work`. A clear
+   negative verdict is not weak: never run a phase again to get a better one.
+
 3. Read the subagent's returned verdict and findings. Run `workflow gate --phase <id>
    --verdict <verdict> [--reason <reason> ...] [--actual <n> --target <n>]`, mapping the
    subagent's findings onto the fixed `pauseWhen` reason vocabulary in

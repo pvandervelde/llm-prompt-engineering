@@ -107,6 +107,25 @@ flowchart TD
 - **Conductor** is one agent (`conductor.md`) driving both pipelines — it appears twice in
   the diagram (once per subgraph) purely for layout clarity, not because it's two agents.
 
+## Models
+
+Each agent file sets the cheapest model expected to do its job well, so an agent doesn't run on your
+session's model:
+
+| Model | Agents |
+|---|---|
+| `opus` | Software Architect, Infrastructure Architect, Interface Designer, Infrastructure Designer, UX Designer, Requirements Analyst, Compliance Reviewer |
+| `sonnet` | Task Planner, Conductor, Coder, Tester, Doc Writer, Infrastructure Engineer, Codebase Surveyor, Security Reviewer, QA Engineer |
+| `haiku` | Refactor, Spec Reviewer, Design Reviewer, Verifier |
+
+The Security Reviewer and QA Engineer are a step above the other reviewers, because a problem they miss
+costs more than the cheaper model saves. When a result is weak, the Conductor runs that phase again
+one model higher.
+
+To use another model, change the `model:` line; `inherit` uses the session's model. If you change it
+only in `~/.claude/agents/`, `install.sh --force` overwrites it. If your session itself acts as the
+Conductor, it uses the session's model: start it with `claude --model sonnet`.
+
 ## Review models
 
 A model that reviews its own family's work tends to share its blind spots.
@@ -115,7 +134,7 @@ A model that reviews its own family's work tends to share its blind spots.
   their `model:` line (`agents/security-reviewer.agent.md`, `agents/design-reviewer.agent.md`).
   Change it if your plan doesn't offer that model. Use one name, not a list: VS Code accepts a
   list, but there is an open report that the Copilot CLI doesn't load such agents.
-- **Claude Code**: subagents can only run on Claude models, and these files set none, so every
-  agent uses the session's model. The reviewers get their independence from working against
-  [checklists.md](../tools/workflow/checklists.md) and the system instead of the author's notes.
+- **Claude Code**: subagents can only run on Claude models. The reviewers get their independence from
+  working against [checklists.md](../tools/workflow/checklists.md) and the system instead of the
+  author's notes.
   For a second opinion from another vendor, run a review with another tool on the pull request.

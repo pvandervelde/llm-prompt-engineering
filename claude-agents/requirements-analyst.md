@@ -12,6 +12,7 @@ tools:
   - TodoRead
   - TodoWrite
 disallowedTools: Task
+model: opus
 tier: judgment
 ---
 

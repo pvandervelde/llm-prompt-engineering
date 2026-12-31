@@ -7,6 +7,7 @@ tools:
   - Grep
   - Bash
 disallowedTools: Task
+model: haiku
 tier: templated
 maxTurns: 30
 ---
