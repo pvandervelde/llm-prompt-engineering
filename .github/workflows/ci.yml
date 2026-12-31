@@ -31,7 +31,7 @@ jobs:
         run: ./scripts/check.sh --strict
 
   # Aggregate gate: a single check that succeeds only when every other job in
-  # this workflow succeeded or was skipped. Required by the 'require-ci'
+  # this workflow succeeded or was skipped. Required by the 'protect-master'
   # repository ruleset, so it must keep the name 'ci-result'.
   ci-result:
     name: ci-result
