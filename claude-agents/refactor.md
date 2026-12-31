@@ -13,7 +13,7 @@ tools:
   - TodoRead
   - TodoWrite
 disallowedTools: Task
-model: sonnet
+model: haiku
 tier: balanced
 ---
 

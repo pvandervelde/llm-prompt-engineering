@@ -114,9 +114,9 @@ session's model:
 
 | Model | Agents |
 |---|---|
-| `opus` | Software Architect, Infrastructure Architect, Interface Designer, Infrastructure Designer, UX Designer, Task Planner, Requirements Analyst, Compliance Reviewer |
-| `sonnet` | Conductor, Coder, Tester, Refactor, Doc Writer, Infrastructure Engineer, Codebase Surveyor, Security Reviewer, QA Engineer |
-| `haiku` | Spec Reviewer, Design Reviewer, Verifier |
+| `opus` | Software Architect, Infrastructure Architect, Interface Designer, Infrastructure Designer, UX Designer, Requirements Analyst, Compliance Reviewer |
+| `sonnet` | Task Planner, Conductor, Coder, Tester, Doc Writer, Infrastructure Engineer, Codebase Surveyor, Security Reviewer, QA Engineer |
+| `haiku` | Refactor, Spec Reviewer, Design Reviewer, Verifier |
 
 The Security Reviewer and QA Engineer are a step above the other reviewers, because a problem they miss
 costs more than the cheaper model saves. When a result is weak, the Conductor runs that phase again
@@ -134,6 +134,7 @@ A model that reviews its own family's work tends to share its blind spots.
   their `model:` line (`agents/security-reviewer.agent.md`, `agents/design-reviewer.agent.md`).
   Change it if your plan doesn't offer that model. Use one name, not a list: VS Code accepts a
   list, but there is an open report that the Copilot CLI doesn't load such agents.
-- **Claude Code**: subagents can only run on Claude models. The reviewers get their independence from working against
-  [checklists.md](../tools/workflow/checklists.md) and the system instead of the author's notes.
+- **Claude Code**: subagents can only run on Claude models. The reviewers get their independence from
+  working against [checklists.md](../tools/workflow/checklists.md) and the system instead of the
+  author's notes.
   For a second opinion from another vendor, run a review with another tool on the pull request.

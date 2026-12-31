@@ -13,7 +13,7 @@ tools:
   - TodoRead
   - TodoWrite
 disallowedTools: Task
-model: opus
+model: sonnet
 tier: judgment
 ---
 
