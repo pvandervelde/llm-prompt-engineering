@@ -279,8 +279,8 @@ doctor_ci() {
 doctor_gates() {
   local root="$1" file="$1/.tech-decisions.yml" raw wf files path lines hits gate bad=0 names
   raw=$(tech_raw "$file" gates required) || return 0
-  if [ -z "$raw" ] || [[ "$raw" == \[* && "$raw" != *\]* ]]; then
-    doctor_report FAIL gates "write gates.required as a list on one line, e.g. [spec/assertion-coverage]"
+  if [ -z "$raw" ] || [ "$raw" = "<unreadable>" ]; then
+    doctor_report FAIL gates "write gates.required as a list, e.g. [spec/assertion-coverage]"
     return 0
   fi
   names=$(split_list "$raw")

@@ -104,7 +104,7 @@ ci:
 
 # Checks for CI that don't trust what an agent reported. Run one with
 # `workflow check --only <gate>`; a gate with missing input fails. List the gates
-# this repository uses, on one line, so `workflow doctor` fails when CI doesn't
+# this repository uses, so `workflow doctor` fails when CI doesn't
 # run one. Making the CI job required to merge is a repository admin's job.
 # Gates: spec/assertion-coverage, spec/traceability, test/red-green-integrity,
 #        quality/coverage-ratchet, quality/mutation,
@@ -118,7 +118,7 @@ gates:
   mutation:
     report: null        # cargo-mutants outcomes.json or Stryker JSON; [a, b] with two languages
   security:
-    reports: []         # SARIF files from your scanners, on one line
+    reports: []         # SARIF files from your scanners
 
 # Optional: which paths make up each module named in docs/spec/assertions.md.
 # spec/assertion-coverage skips a mapped module when none of its paths changed;

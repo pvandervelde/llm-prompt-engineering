@@ -20,6 +20,86 @@ function ConvertFrom-YamlScalar {
     return $v
 }
 
+# A line without its comment. A quote only opens a string where a value can
+# start, so an apostrophe inside a word does not.
+function Remove-YamlComment {
+    param([string]$Line)
+    $quote = ""; $prev = " "; $i = 0
+    for (; $i -lt $Line.Length; $i++) {
+        $c = [string]$Line[$i]
+        if ($quote) { if ($c -eq $quote) { $quote = "" } }
+        elseif (($c -eq '"' -or $c -eq "'") -and " [,{".Contains($prev)) { $quote = $c }
+        elseif ($c -eq "#" -and ($prev -eq " " -or $prev -eq "`t")) { break }
+        $prev = $c
+    }
+    return $Line.Substring(0, $i).TrimEnd()
+}
+
+# 1: one complete flat list; 0: not closed yet; -1: anything else.
+function Test-YamlFlowList {
+    param([string]$Value)
+    $quote = ""; $prev = " "; $depth = 0
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $c = [string]$Value[$i]
+        if ($quote) { if ($c -eq $quote) { $quote = "" } }
+        elseif (($c -eq '"' -or $c -eq "'") -and " [,".Contains($prev)) { $quote = $c }
+        elseif ($c -eq "[") { $depth++; if ($depth -gt 1) { return -1 } }
+        elseif ($c -eq "]") { $depth--; if ($depth -eq 0) { if ($i -eq $Value.Length - 1) { return 1 } else { return -1 } } }
+        $prev = $c
+    }
+    return 0
+}
+
+# The file with every list on one line, so that the readers, which work line by
+# line, see "key: [a, b]" however the list was written: on one line, as brackets
+# over several lines, or as "- item" lines. A list that can't be read that way
+# becomes "key: <unreadable>", which is not the same as an empty one.
+function Get-TechLines {
+    param([string]$Path)
+    $lines = @(Get-Content $Path)
+    $code = @($lines | ForEach-Object { Remove-YamlComment $_ })
+    $count = $lines.Count
+    $indent = { param($n) $code[$n].Length - $code[$n].TrimStart(' ').Length }
+    $after = { param($n) $n++; while ($n -lt $count -and -not $code[$n].Trim()) { $n++ }; $n }
+    for ($i = 0; $i -lt $count; $i++) {
+        if ($code[$i] -notmatch '^( *[A-Za-z0-9_.-]+:)(\s+\[.*)?$') { $lines[$i]; continue }
+        $head = $Matches[1]; $rest = "$($Matches[2])".Trim()
+        $value = ""; $start = -1; $last = $i
+        if ($rest) {
+            if ((Test-YamlFlowList $rest) -eq 1) { $lines[$i]; continue }
+            $value = $rest; $start = $i
+        }
+        else {
+            $j = & $after $i
+            $next = if ($j -lt $count) { $code[$j].Trim() } else { "" }
+            if ($next -match '^-(\s|$)' -and (& $indent $j) -ge (& $indent $i)) {
+                $at = & $indent $j
+                $items = @(); $scalars = $true
+                while ($j -lt $count -and (& $indent $j) -eq $at -and $code[$j].Trim() -match '^-(\s|$)') {
+                    $item = $code[$j].Trim().Substring(1).Trim()
+                    if (-not $item -or $item -match '^[\[{&|>]' -or $item -match '^("[^"]*"|''[^'']*''|[^"'']*):(\s|$)') { $scalars = $false; break }
+                    $items += $item
+                    $last = $j
+                    $j = & $after $j
+                }
+                # Something indented further belongs to the last item.
+                if ($scalars -and -not ($j -lt $count -and (& $indent $j) -gt $at)) { $value = "[" + ($items -join ", ") + "]" }
+            }
+            elseif ($next -match '^\[' -and (& $indent $j) -gt (& $indent $i)) { $value = $next; $start = $j }
+            elseif (-not ($head -ceq "risk_paths:" -and $next -and (& $indent $j) -gt 0)) { $lines[$i]; continue }
+        }
+        if ($start -ge 0) {
+            $last = $start
+            while ((Test-YamlFlowList $value) -eq 0 -and $last -lt $count - 1) {
+                $last++
+                if ($code[$last].Trim()) { $value += " " + $code[$last].Trim() }
+            }
+            if ((Test-YamlFlowList $value) -ne 1) { $value = "" }
+        }
+        if ($value) { "$head $value"; $i = $last } else { "$head <unreadable>" }
+    }
+}
+
 # Raw text of <Block>.<Key>, or of <Block>.<Sub>.<Key>. Returns $null when the
 # key is absent, so "unset" and "null" stay distinct.
 function Get-TechRaw {
@@ -27,7 +107,7 @@ function Get-TechRaw {
     if (-not (Test-Path $Path)) { return $null }
     $inBlock = $false; $inSub = $false
     $prefix = $(if ($Sub) { "    " } else { "  " }) + $Key + ":"
-    foreach ($line in (Get-Content $Path)) {
+    foreach ($line in (Get-TechLines $Path)) {
         if ($line -match '^[^ #]') { $inBlock = $line.StartsWith("${Block}:", [StringComparison]::Ordinal); $inSub = $false; continue }
         if (-not $inBlock) { continue }
         if ($Sub -and $line -match '^  [^ #]') { $inSub = $line.StartsWith("  ${Sub}:", [StringComparison]::Ordinal); continue }
@@ -45,8 +125,10 @@ function Get-TechValue {
     return ConvertFrom-YamlScalar $raw
 }
 
+# A list that Get-TechLines could not read has no items.
 function Split-InlineList {
     param([string]$Raw)
+    if ($Raw -ceq "<unreadable>") { return @() }
     $text = ($Raw -replace '\]\s*#.*$', ']').Trim() -replace '^\[', '' -replace '\]$', ''
     return @($text -split ',' | ForEach-Object { ConvertFrom-YamlScalar $_.Trim() } | Where-Object { $_ -ne "" })
 }
@@ -55,7 +137,7 @@ function Split-InlineList {
 function Get-DetectEntries {
     param([string]$Path)
     $inBlock = $false; $inDetect = $false; $globs = ""
-    foreach ($line in (Get-Content $Path)) {
+    foreach ($line in (Get-TechLines $Path)) {
         if ($line -match '^[^ #]') { $inBlock = $line -cmatch '^toolchains:'; $inDetect = $false; continue }
         if (-not $inBlock) { continue }
         if ($line -match '^  [^ #]') { $inDetect = $line -cmatch '^  detect:'; continue }

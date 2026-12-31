@@ -458,6 +458,33 @@ assert_eq "63 an accepted override reports overridden=true" "true" "$(json_field
 out=$(wf "$SCR11" tier --files-changed 2 --path src/auth/session.rs --override minimal)
 assert_eq "64 override cannot force a risk_paths-triggered elevated tier down" "elevated" "$(json_field "$out" tier)"
 assert_contains "65 a rejected override explains the refusal" "$out" "cannot override down from elevated"
+
+# The same list written every other way YAML allows.
+risk_case() {  # risk_case <name> <.tech-decisions.yml> <path>
+  printf '%s\n' "$2" > "$SCR11/.tech-decisions.yml"
+  out=$(wf "$SCR11" tier --files-changed 2 --path "$3" --override minimal)
+  assert_eq "$1" "elevated" "$(json_field "$out" tier)"
+}
+risk_case "242 risk_paths as brackets over several lines" $'risk_paths: [\n  "src/auth/**",\n  "src/safety/**"\n]' src/safety/a.rs
+risk_case "243 risk_paths as a block list" $'risk_paths:\n  - "src/auth/**"  # sign-in\n\n  # and safety\n  - \'src/safety/**\'\nother: 1' src/safety/a.rs
+risk_case "244 risk_paths as a block list at the key's indent" $'risk_paths:\n- "src/auth/**"\n- src/safety/**' src/safety/a.rs
+risk_case "245 risk_paths as brackets on the next line" $'risk_paths:\n  ["src/auth/**"]' src/auth/a.rs
+risk_case "246 risk_paths with brackets and # inside quotes" $'risk_paths: [  # pages\n  "app/[[]id]/**",\n  "a #b/**"\n]' "app/[id]/page.ts"
+risk_case "247 risk_paths in single quotes" "risk_paths: ['src/auth/**']" src/auth/a.rs
+
+printf 'risk_paths: [\n  "src/auth/**"\n' > "$SCR11/.tech-decisions.yml"
+out=$(wf "$SCR11" tier --files-changed 2 --path src/auth/a.rs); code=$?
+assert_eq "248 a list that is never closed stops tier" "1" "$code"
+assert_contains "249 and names the setting" "$out" "risk_paths"
+printf 'risk_paths:\n  auth: src/auth/**\n' > "$SCR11/.tech-decisions.yml"
+out=$(wf "$SCR11" tier --files-changed 2 --path src/auth/a.rs); code=$?
+assert_eq "250 a map where the list belongs stops tier" "1" "$code"
+
+printf 'classify:\n  frontend: [\n"src/ui/**"\n]\n  backend:\n    - "src/api/**"\n' > "$SCR11/.tech-decisions.yml"
+out=$(wf "$SCR11" classify --path src/ui/a.ts)
+assert_contains "251 classify reads brackets over several lines" "$out" '"domain":"frontend"'
+out=$(wf "$SCR11" classify --path src/api/a.ts)
+assert_contains "252 classify reads a block list" "$out" '"domain":"backend"'
 rm "$SCR11/.tech-decisions.yml"
 
 SCR12="$(mktemp -d)"; new_scratch "$SCR12"
@@ -1035,6 +1062,9 @@ only "$GATE"
 assert_contains "181 origin/HEAD is the fallback base" "$LOG" "ASSERT-0005 (module: auth)"
 sed -i 's|  auth: \["src/auth/\*\*"\]|  auth:\n    - "src/other/**"|' "$SCR32/.tech-decisions.yml"
 only "$GATE"
+assert_eq "256 a module mapped with a block list is read" "PASS" "$(json_field "$out" result)"
+sed -i 's|^    - "src/other/\*\*"$|    - ["src/other/**"]|' "$SCR32/.tech-decisions.yml"
+only "$GATE"
 assert_eq "182 a module mapped in a form that can't be read is still checked" "FAIL" "$(json_field "$out" result)"
 mkdir -p "$SCR32/checks"
 echo 'assert_0005' > "$SCR32/checks/a.py"
@@ -1073,7 +1103,9 @@ assert_contains "190 an ignored gate result fails" "$DOC_ERR" "ignores the resul
 gates_case "[spec/nothing]" "$RUN_ONLY spec/nothing"
 assert_contains "191 an unknown required gate fails" "$DOC_ERR" "lists spec/nothing, which is not a gate"
 gates_case $'\n    - spec/assertion-coverage' "$RUN_ONLY $GATE"
-assert_contains "192 a block list is refused, not ignored" "$DOC_ERR" "FAIL  gates: write gates.required"
+assert_contains "192 a block list of required gates is read" "$DOC_ERR" "OK    gates: CI runs every required gate"
+gates_case $'\n    - spec/nothing' "$RUN_ONLY spec/nothing"
+assert_contains "255 and each of its entries is checked" "$DOC_ERR" "lists spec/nothing, which is not a gate"
 printf 'jobs:\n  b:\n    steps:\n      - run: %s %s\n' "$RUN_ONLY" "$GATE" > "$SCR32/.github/workflows/other.yml"
 good_config "$SCR32"
 printf 'gates:\n  required: [%s]\nci:\n  workflow: .github/workflows/ci.yml\n  result_job: a\n' "$GATE" >> "$SCR32/.tech-decisions.yml"
@@ -1202,6 +1234,13 @@ assert_contains "215 the log has a score per class" "$LOG" "domain_logic: 1 of 2
 cargo_report "src/a.rs CaughtMutant" "src/safety/s.rs CaughtMutant" "src/safety/s.rs MissedMutant"
 gate34 "$M" --base main
 assert_contains "216 a class below its target fails" "$LOG" "safety_critical is below its target"
+sed -i 's|^  safety_critical: \["src/safety/\*\*"\]$|  safety_critical: [\n    "src/safety/**"\n]|' "$SCR34/.tech-decisions.yml"
+gate34 "$M" --base main
+assert_contains "253 criticality as brackets over several lines" "$LOG" "safety_critical is below its target"
+mutation_config cargo-mutants
+sed -i 's|^  safety_critical: \["src/safety/\*\*"\]$|  safety_critical:\n    - "src/safety/**"|' "$SCR34/.tech-decisions.yml"
+gate34 "$M" --base main
+assert_contains "254 criticality as a block list" "$LOG" "safety_critical is below its target"
 cargo_report "src/other.rs CaughtMutant"
 gate34 "$M" --base main
 assert_contains "217 a report without the changed files fails" "$LOG" "no mutant in any changed source file"

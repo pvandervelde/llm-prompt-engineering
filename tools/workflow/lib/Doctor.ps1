@@ -205,8 +205,8 @@ function Test-DoctorGates {
     $file = Join-Path $Root ".tech-decisions.yml"
     $raw = Get-TechRaw -Path $file -Block "gates" -Key "required"
     if ($null -eq $raw) { return }
-    if (-not $raw -or ($raw.StartsWith("[") -and -not $raw.Contains("]"))) {
-        Add-DoctorResult FAIL gates "write gates.required as a list on one line, e.g. [spec/assertion-coverage]"; return
+    if (-not $raw -or $raw -ceq "<unreadable>") {
+        Add-DoctorResult FAIL gates "write gates.required as a list, e.g. [spec/assertion-coverage]"; return
     }
     $names = @(Split-InlineList $raw)
     if ($names.Count -eq 0) { return }

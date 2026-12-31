@@ -255,7 +255,7 @@ function Resolve-GateFile {
 function Get-GateClass {
     param([string]$Path, [string]$TechFile)
     $inBlock = $false
-    foreach ($line in (Get-Content $TechFile)) {
+    foreach ($line in (Get-TechLines $TechFile)) {
         if ($line -match '^[^ #]') { $inBlock = $line -cmatch '^criticality:'; continue }
         if (-not $inBlock -or $line -cnotmatch '^  ([A-Za-z_]+):') { continue }
         $class = $Matches[1]
@@ -280,7 +280,7 @@ function Test-GateMutation {
     if ($engines.Count -eq 0) { Add-Content $Log "no toolchain has a mutation_engine; it must be cargo-mutants, stryker-net or stryker-js"; return $false }
     foreach ($name in @("safety_critical", "parser", "domain_logic", "api_boundary", "adapter")) {
         $raw = Get-TechRaw -Path $TechFile -Block "criticality" -Key $name
-        if ($null -ne $raw -and -not $raw) { Add-Content $Log "write criticality.$name as a list on one line"; return $false }
+        if ($raw -ceq "<unreadable>") { Add-Content $Log "criticality.$name is not a list of globs"; return $false }
     }
     $sha = Get-GateBase -Ref $Base -Log $Log
     if (-not $sha) { return $false }
@@ -298,7 +298,7 @@ function Test-GateMutation {
     $raw = Get-TechRaw -Path $TechFile -Block "gates" -Key "report" -Sub "mutation"
     $reports = @(if ($null -ne $raw) { Split-InlineList $raw } )
     $reports = @($reports | Where-Object { $_ -and $_ -cne "null" })
-    if ($reports.Count -eq 0) { Add-Content $Log "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them on one line"; return $false }
+    if ($reports.Count -eq 0) { Add-Content $Log "set gates.mutation.report in .tech-decisions.yml to the report CI makes, or a list of them"; return $false }
     $ok = $true; $seen = @{}; $counts = @{}
     foreach ($path in $reports) {
         $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($script:StepRoot, $path))
@@ -388,7 +388,7 @@ function Test-GateSecurity {
     $raw = Get-TechRaw -Path $TechFile -Block "gates" -Key "reports" -Sub "security"
     $reports = @()
     if ($raw) { $reports = @(Split-InlineList $raw | Where-Object { $_ -cne "null" }) }
-    if ($reports.Count -eq 0) { Add-Content $Log "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes, on one line"; return $false }
+    if ($reports.Count -eq 0) { Add-Content $Log "set gates.security.reports in .tech-decisions.yml to the SARIF reports CI makes"; return $false }
     $ok = $true
     foreach ($path in $reports) {
         $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($script:StepRoot, $path))

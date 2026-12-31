@@ -26,11 +26,94 @@ yaml_scalar() {
   fi
 }
 
+# The file with every list on one line, so that the readers, which work line by
+# line, see "key: [a, b]" however the list was written: on one line, as brackets
+# over several lines, or as "- item" lines. A list that can't be read that way
+# becomes "key: <unreadable>", which is not the same as an empty one.
+tech_lines() {
+  awk '
+    # A line without its comment. A quote only opens a string where a value can
+    # start, so an apostrophe inside a word does not.
+    function code(s,    i, c, q, prev, out) {
+      prev = " "
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q != "") { if (c == q) q = "" }
+        else if ((c == "\"" || c == "\047") && index(" [,{", prev)) q = c
+        else if (c == "#" && (prev == " " || prev == "\t")) break
+        out = out c; prev = c
+      }
+      sub(/[ \t]+$/, "", out)
+      return out
+    }
+    function trim(s) { sub(/^[ \t]+/, "", s); return s }
+    function indent(s) { match(s, /^ */); return RLENGTH }
+    # 1: one complete flat list; 0: not closed yet; -1: anything else.
+    function closed(v,    i, c, q, prev, depth) {
+      prev = " "
+      for (i = 1; i <= length(v); i++) {
+        c = substr(v, i, 1)
+        if (q != "") { if (c == q) q = "" }
+        else if ((c == "\"" || c == "\047") && index(" [,", prev)) q = c
+        else if (c == "[") { if (++depth > 1) return -1 }
+        else if (c == "]") { if (--depth == 0) return (i == length(v) ? 1 : -1) }
+        prev = c
+      }
+      return 0
+    }
+    function after(i) { for (i++; i <= NR && trim(code(line[i])) == ""; i++); return i }
+    # Joins the bracket list that starts with v on line i. Sets last.
+    function flow(v, i) {
+      while (closed(v) == 0 && i < NR) { i++; if (trim(code(line[i])) != "") v = v " " trim(code(line[i])) }
+      last = i
+      return closed(v) == 1 ? v : ""
+    }
+    # Joins the "- item" lines from line i on. Sets last.
+    function block(i,    at, item, items) {
+      at = indent(line[i])
+      while (i <= NR && indent(line[i]) == at && trim(code(line[i])) ~ /^-([ \t]|$)/) {
+        item = trim(substr(trim(code(line[i])), 2))
+        if (item == "" || item ~ /^[\[{&|>]/ || item ~ /^("[^"]*"|\047[^\047]*\047|[^"\047]*):([ \t]|$)/) return ""
+        items = items (items == "" ? "" : ", ") item
+        last = i
+        i = after(i)
+      }
+      # Something indented further belongs to the last item.
+      if (i <= NR && indent(line[i]) > at) return ""
+      return "[" items "]"
+    }
+    { sub(/\r$/, ""); line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        c = code(line[i])
+        if (c !~ /^ *[A-Za-z0-9_.-]+:([ \t]+\[.*)?$/) { print line[i]; continue }
+        head = substr(c, 1, index(c, ":"))
+        rest = trim(substr(c, index(c, ":") + 1))
+        value = ""; last = i
+        if (rest != "") {
+          if (closed(rest) == 1) { print line[i]; continue }
+          value = flow(rest, i)
+        } else {
+          j = after(i)
+          next_ = j <= NR ? trim(code(line[j])) : ""
+          if (next_ ~ /^-([ \t]|$)/ && indent(line[j]) >= indent(c)) value = block(j)
+          else if (next_ ~ /^\[/ && indent(line[j]) > indent(c)) value = flow(next_, j)
+          else if (head == "risk_paths:" && next_ != "" && indent(line[j]) > 0) value = ""
+          else { print line[i]; continue }
+        }
+        if (value == "") print head " <unreadable>"
+        else { print head " " value; i = last }
+      }
+    }
+  ' "$1"
+}
+
 # Raw text of <block>.<key>, or of <block>.<sub>.<key> when $4 is given.
 # Returns 1 when the key is absent, so "unset" and "null" stay distinct.
 tech_raw() {
-  local file="$1" block="$2" key="$3" sub="${4:-}"
+  local file="$1" block="$2" key="$3" sub="${4:-}" lines
   [ -f "$file" ] || return 1
+  lines=$(tech_lines "$file")
   awk -v block="${block}:" -v key="$key" -v sub_="$sub" '
     { sub(/\r$/, "") }
     /^[^ #]/ { inb = (index($0, block) == 1); insub = 0; next }
@@ -44,7 +127,7 @@ tech_raw() {
       }
     }
     END { exit !found }
-  ' "$file"
+  ' <<< "$lines"
 }
 
 tech_value() {
@@ -53,9 +136,11 @@ tech_value() {
   yaml_scalar "$raw"
 }
 
-# Splits "[a, 'b']" or "a, b" into one unquoted item per line.
+# Splits "[a, 'b']" or "a, b" into one unquoted item per line. A list that
+# tech_lines could not read has no items.
 split_list() {
   local raw item
+  [ "$1" != "<unreadable>" ] || return 0
   raw=$(printf '%s' "$1" | sed -E 's/\][[:space:]]*#.*$/]/; s/^\[//; s/\][[:space:]]*$//')
   while IFS= read -r item; do
     item=$(yaml_scalar "$(printf '%s' "$item" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')")
@@ -65,13 +150,15 @@ split_list() {
 
 # toolchains.detect as "<globs><tab><toolchain>" lines, in order.
 detect_entries() {
+  local lines
+  lines=$(tech_lines "$1")
   awk '
       { sub(/\r$/, "") }
       /^[^ #]/ { inb = /^toolchains:/; ind = 0; next }
       inb && /^  [^ #]/ { ind = /^  detect:/; next }
       inb && ind && /- if_exists:/ { g = $0; sub(/^.*if_exists: */, "", g); gsub(/"/, "", g) }
       inb && ind && /^ +toolchain:/ { t = $2; gsub(/"/, "", t); print g "\t" t }
-    ' "$1"
+    ' <<< "$lines"
 }
 
 # repo_files <root> <config> <pattern>: files matching a glob, without those
